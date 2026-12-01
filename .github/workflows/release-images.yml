@@ -43,7 +43,7 @@ jobs:
           printf '%s' "$GH_TOKEN" |
             docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-          images=(ghcr.io/awesomnest/monet-api ghcr.io/awesomnest/monet-web)
+          images=(ghcr.io/awesomnest/monet-app-api ghcr.io/awesomnest/monet-app-web)
 
           for image in "${images[@]}"; do
             docker buildx imagetools inspect --raw "$image:$sha" >/dev/null

@@ -6,6 +6,10 @@ This file records changes to MONET. Its format follows [Keep a Changelog 1.1.0](
 
 Builds from `main` use version `0.4.0` with the full commit SHA as build metadata.
 
+### Changed
+
+- Switched published GHCR container package names from `ghcr.io/awesomnest/monet-api` and `ghcr.io/awesomnest/monet-web` to `ghcr.io/awesomnest/monet-app-api` and `ghcr.io/awesomnest/monet-app-web` across CI, release image tagging, `monet.yaml`, and `deploy/README.md` so the public repository uses dedicated packages without sharing legacy private builds.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added
