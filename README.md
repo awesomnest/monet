@@ -74,7 +74,7 @@ See the consolidated deployment guide in **[deploy/README.md](deploy/README.md)*
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | One-time bootstrap login on an empty database (password ≥ 12 chars; remove after creating your permanent admin). |
 | `DEV_POSTGRES_PORT`, `DEV_REDIS_PORT`, `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `REDIS_URL` | Host loopback (`127.0.0.1`) connections for hot reload and integration tests. |
 | `NODE_ENV`, `API_PORT`, `COOKIE_SECURE`, `ALLOW_INSECURE_HTTP` | Runtime mode and cookie transport security flags. |
-| `MONET_DOMAIN`, `TS_HOSTNAME`, `TS_AUTHKEY`, `TS_TAILNET` | Optional Tailscale + Caddy hostname and auth settings (`monet.yaml`, `deploy/Caddyfile`). |
+| `MONET_IMAGE_TAG`, `API_IMAGE`, `WEB_IMAGE`, `MONET_DOMAIN`, `WEB_ORIGIN`, `TS_HOSTNAME`, `TS_AUTHKEY`, `TS_TAILNET` | Optional Tailscale + Caddy image tags, hostname/origin, and auth settings (`monet.yaml`, `deploy/Caddyfile`). |
 | `EKASA_*` | Optional Slovakia eKasa lookup endpoint, headers, throttle interval, and daily cap (default `200`). |
 | `BACKUP_HOST_DIR`, `BACKUP_SECRETS_DIR`, `BACKUP_RCLONE_REMOTE` | Backup storage, mounted passphrase secrets directory, and optional rclone cloud destination. |
 | `CATALOGUE_SOURCE_URL`, `CATALOGUE_GITHUB_*` | Optional shared product catalogue pull and PR settings. |
