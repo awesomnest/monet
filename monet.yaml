@@ -1,0 +1,271 @@
+# MONET Tailscale + Caddy Docker Compose Stack (OMV or any Docker host)
+# Copy into your Compose manager or run with: docker compose -f monet.yaml up -d
+# Combined running memory limits: 1,344 MiB (migrate uses a separate 256 MiB while running).
+# See deploy/README.md for configuration, backups, and upgrades.
+
+name: monet
+
+x-backup-environment: &backup-environment
+  BACKUP_DIR: /var/lib/monet/backups
+  BACKUP_PASSPHRASE_FILE: /run/monet-backup-secrets/passphrase
+  BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
+  BACKUP_RCLONE_PASSWORD_FILE: /run/monet-backup-secrets/rclone-password
+  BACKUP_RESTORE_DATABASE_URL_FILE: /run/monet-backup-secrets/restore-database-url
+
+x-backup-volumes: &backup-volumes
+  - ${BACKUP_HOST_DIR:-backupdata}:/var/lib/monet/backups
+  - ${BACKUP_SECRETS_DIR:-/etc/monet/backup-secrets}:/run/monet-backup-secrets:ro
+
+services:
+  postgres:
+    container_name: monet_postgres
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
+    environment:
+      TZ: ${TZ:-Europe/Bratislava}
+      PGPORT: "15432"
+      POSTGRES_DB: ${POSTGRES_DB:-monet}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in .env}
+    configs:
+      - source: postgres_init
+        target: /docker-entrypoint-initdb.d/10-migrator.sh
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -p 15432 -q -d "$${POSTGRES_DB}" -U migrator']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    container_name: monet_redis
+    image: ${REDIS_IMAGE:-redis:7}
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Europe/Bratislava}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - exec docker-entrypoint.sh redis-server --port 16379 --appendonly yes --maxmemory 96mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli -p 16379 ping | grep -qx PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+
+  migrate:
+    container_name: monet_migrate
+    image: ${API_IMAGE:-ghcr.io/awesomnest/monet-api}:${MONET_IMAGE_TAG:-stable}
+    restart: "no"
+    command: ["node", "/opt/app-root/src/monet-deploy-migrate.mjs"]
+    environment:
+      <<: *backup-environment
+      TZ: ${TZ:-Europe/Bratislava}
+      POSTGRES_ADMIN_URL: postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}@postgres:15432/${POSTGRES_DB:-monet}
+      MIGRATE_DATABASE_URL: postgresql://migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in .env}@postgres:15432/${POSTGRES_DB:-monet}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+    volumes: *backup-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  api:
+    container_name: monet_api
+    image: ${API_IMAGE:-ghcr.io/awesomnest/monet-api}:${MONET_IMAGE_TAG:-stable}
+    restart: unless-stopped
+    environment:
+      <<: *backup-environment
+      TZ: ${TZ:-Europe/Bratislava}
+      NODE_ENV: production
+      API_PORT: 18481
+      MONET_DOMAIN: ${MONET_DOMAIN:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-monet}
+      TS_TAILNET: ${TS_TAILNET:-}
+      WEB_ORIGIN: ${WEB_ORIGIN:-}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-monet}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      CATALOGUE_SOURCE_URL: ${CATALOGUE_SOURCE_URL:-}
+      LEAFLET_FEED_URL: ${LEAFLET_FEED_URL:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      CATALOGUE_GITHUB_REPO: ${CATALOGUE_GITHUB_REPO:-}
+      CATALOGUE_GITHUB_BRANCH: ${CATALOGUE_GITHUB_BRANCH:-main}
+      CATALOGUE_GITHUB_PATH: ${CATALOGUE_GITHUB_PATH:-catalogue.json}
+      CATALOGUE_GITHUB_TOKEN: ${CATALOGUE_GITHUB_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LOCAL_AI_API_KEY: ${LOCAL_AI_API_KEY:-}
+      EKASA_DAILY_CAP: ${EKASA_DAILY_CAP:-200}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-false}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        SITE_DOMAIN="$${MONET_DOMAIN}"
+        if [ -z "$${SITE_DOMAIN}" ] && [ -n "$${TS_TAILNET}" ]; then
+          SITE_DOMAIN="$${TS_HOSTNAME:-monet}.$${TS_TAILNET}"
+        fi
+        if [ -z "$${WEB_ORIGIN}" ]; then
+          if [ -z "$${SITE_DOMAIN}" ]; then
+            echo "Set MONET_DOMAIN (or TS_TAILNET / WEB_ORIGIN) in .env" >&2
+            exit 1
+          fi
+          export WEB_ORIGIN="https://$${SITE_DOMAIN}"
+        fi
+        export DATABASE_URL="postgresql://app:$${APP_DB_PASSWORD}@postgres:15432/$${POSTGRES_DB:-monet}"
+        export REDIS_URL="redis://:$${REDIS_PASSWORD}@redis:16379"
+        # Docker resolves the container hostname to its own network address.
+        export API_HOST="$${HOSTNAME:?missing container hostname}"
+        exec node dist/main.js
+    volumes: *backup-volumes
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://' + process.env.HOSTNAME + ':18481/api/v1/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 384m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  web:
+    container_name: monet_web
+    image: ${WEB_IMAGE:-ghcr.io/awesomnest/monet-web}:${MONET_IMAGE_TAG:-stable}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    mem_limit: 64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  tailscale:
+    container_name: monet_tailscale
+    image: ${TS_IMAGE:-tailscale/tailscale:v1.104.7}
+    restart: unless-stopped
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY in .env}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_HOSTNAME: ${TS_HOSTNAME:-monet}
+    volumes:
+      - ts_state:/var/lib/tailscale
+      - ts_socket:/var/run/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+  caddy:
+    container_name: monet_caddy
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    restart: unless-stopped
+    network_mode: "service:tailscale"
+    environment:
+      MONET_DOMAIN: ${MONET_DOMAIN:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-monet}
+      TS_TAILNET: ${TS_TAILNET:-}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        SITE_DOMAIN="$${MONET_DOMAIN}"
+        if [ -z "$${SITE_DOMAIN}" ] && [ -n "$${TS_TAILNET}" ]; then
+          SITE_DOMAIN="$${TS_HOSTNAME:-monet}.$${TS_TAILNET}"
+        fi
+        if [ -z "$${SITE_DOMAIN}" ]; then
+          echo "Set MONET_DOMAIN (or TS_TAILNET) in .env" >&2
+          exit 1
+        fi
+        cat <<EOF > /etc/caddy/Caddyfile
+        $${SITE_DOMAIN} {
+            @batch path /api/v1/receipts/batch
+            @other_api {
+                path /api/*
+                not path /api/v1/receipts/batch
+            }
+            request_body @batch {
+                max_size 1501MiB
+            }
+            request_body @other_api {
+                max_size 16MiB
+            }
+            header {
+                Strict-Transport-Security "max-age=31536000; includeSubDomains"
+                X-Content-Type-Options "nosniff"
+                X-Frame-Options "DENY"
+                Referrer-Policy "strict-origin-when-cross-origin"
+                Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+            }
+            reverse_proxy /api/* api:18481
+            reverse_proxy * web:8080
+        }
+        EOF
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - ts_socket:/var/run/tailscale
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+
+configs:
+  postgres_init:
+    content: |
+      #!/bin/sh
+      psql --username "$${POSTGRES_USER}" --dbname "$${POSTGRES_DB}" \
+        --set=ON_ERROR_STOP=1 \
+        --set=migrator_password="$${MIGRATOR_DB_PASSWORD}" \
+        --set=monet_db="$${POSTGRES_DB}" <<'SQL'
+      CREATE ROLE migrator LOGIN PASSWORD :'migrator_password';
+      ALTER DATABASE :"monet_db" OWNER TO migrator;
+      SQL
+
+volumes:
+  backupdata:
+  pgdata:
+  redisdata:
+  ts_state:
+  ts_socket:
+  caddy_data:
+  caddy_config:

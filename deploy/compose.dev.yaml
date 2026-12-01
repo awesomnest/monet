@@ -1,0 +1,17 @@
+# Development override: publish PostgreSQL and Redis on 127.0.0.1 only, so the API and
+# web app can run directly on the host with hot reload.
+#
+#   docker compose -f compose.yaml -f deploy/compose.dev.yaml up -d --wait postgres redis
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${DEV_POSTGRES_PORT:-15432}:15432"
+  redis:
+    ports:
+      - "127.0.0.1:${DEV_REDIS_PORT:-16379}:16379"
+
+networks:
+  data:
+    # Docker needs an external route to publish these loopback ports.
+    internal: false

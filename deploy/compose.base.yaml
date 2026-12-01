@@ -1,0 +1,146 @@
+name: monet
+
+x-backup-environment: &backup-environment
+  BACKUP_DIR: /var/lib/monet/backups
+  BACKUP_PASSPHRASE_FILE: /run/monet-backup-secrets/passphrase
+  BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
+  BACKUP_RCLONE_PASSWORD_FILE: /run/monet-backup-secrets/rclone-password
+  BACKUP_RESTORE_DATABASE_URL_FILE: /run/monet-backup-secrets/restore-database-url
+
+x-backup-volumes: &backup-volumes
+  - ${BACKUP_HOST_DIR:-backupdata}:/var/lib/monet/backups
+  - ${BACKUP_SECRETS_DIR:-/etc/monet/backup-secrets}:/run/monet-backup-secrets:ro
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:16}
+    restart: unless-stopped
+    env_file: ${MONET_ENV_DIR:?set MONET_ENV_DIR}/postgres.env
+    environment:
+      PGPORT: "15432"
+      PGDATA: /var/lib/postgresql/data
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export POSTGRES_USER=postgres
+        export POSTGRES_DB="$${POSTGRES_DB:-$${POSTGRESQL_DATABASE:-monet}}"
+        export POSTGRES_PASSWORD="$${POSTGRES_ADMIN_PASSWORD:-$${POSTGRESQL_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in postgres.env}}"
+        export MIGRATOR_DB_PASSWORD="$${MIGRATOR_DB_PASSWORD:-$${POSTGRESQL_PASSWORD:?set MIGRATOR_DB_PASSWORD in postgres.env}}"
+        exec docker-entrypoint.sh postgres -c shared_buffers=128MB -c max_connections=50
+    configs:
+      - source: monet_postgres_init
+        target: /docker-entrypoint-initdb.d/10-monet.sh
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -p 15432 -q -d "$${POSTGRES_DB:-$${POSTGRESQL_DATABASE:-monet}}" -U migrator']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    mem_limit: 512m
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    image: ${REDIS_IMAGE:-redis:7}
+    restart: unless-stopped
+    env_file: ${MONET_ENV_DIR:?set MONET_ENV_DIR}/redis.env
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        exec docker-entrypoint.sh redis-server --port 16379 --appendonly yes --maxmemory 96mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"
+    volumes:
+      - redisdata:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli -p 16379 ping | grep -qx PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+
+  migrate:
+    image: ${API_IMAGE_REF:?set API_IMAGE_REF}
+    restart: "no"
+    env_file: ${MONET_ENV_DIR:?set MONET_ENV_DIR}/migrate.env
+    command: ["node", "/opt/app-root/src/monet-deploy-migrate.mjs"]
+    environment: *backup-environment
+    networks: [data]
+    volumes: *backup-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  api:
+    image: ${API_IMAGE_REF:?set API_IMAGE_REF}
+    restart: unless-stopped
+    env_file: ${MONET_ENV_DIR:?set MONET_ENV_DIR}/api.env
+    environment:
+      <<: *backup-environment
+      NODE_ENV: production
+      API_PORT: "18481"
+      API_HOST: "0.0.0.0"
+      API_CONTAINER_MODE: "true"
+      WEB_ORIGIN: ${WEB_ORIGIN:?set WEB_ORIGIN to the browser-facing origin}
+    networks:
+      ingress:
+        gw_priority: 1
+      data: {}
+    volumes: *backup-volumes
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18481/api/v1/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 384m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  web:
+    image: ${WEB_IMAGE_REF:?set WEB_IMAGE_REF}
+    restart: unless-stopped
+    networks: [ingress]
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+configs:
+  monet_postgres_init:
+    content: |
+      #!/bin/sh
+      psql --username "$${POSTGRES_USER}" --dbname "$${POSTGRES_DB}" \
+        --set=ON_ERROR_STOP=1 \
+        --set=migrator_password="$${MIGRATOR_DB_PASSWORD}" \
+        --set=monet_db="$${POSTGRES_DB}" <<'SQL'
+      CREATE ROLE migrator LOGIN PASSWORD :'migrator_password';
+      ALTER DATABASE :"monet_db" OWNER TO migrator;
+      SQL
+
+networks:
+  data:
+    internal: true
+  ingress:
+    ipam:
+      config:
+        - subnet: ${MONET_INGRESS_SUBNET:-172.29.81.0/24}
+          # Keep dynamic allocations clear of the TrueNAS web gateway's static IP.
+          ip_range: ${MONET_INGRESS_IP_RANGE:-172.29.81.128/25}
+          gateway: ${MONET_INGRESS_GATEWAY:-172.29.81.1}
+
+volumes:
+  backupdata:
+  pgdata:
+  redisdata:

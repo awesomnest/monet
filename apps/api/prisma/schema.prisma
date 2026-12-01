@@ -1,0 +1,1154 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  ADULT
+  CHILD
+}
+
+enum Locale {
+  sk
+  en
+}
+
+enum AccountType {
+  BANK
+  CASH
+  SAVINGS
+  CREDIT_CARD
+  INVESTMENT // reserved (MVP3), cannot be created through the API yet
+  LOAN // reserved (MVP3), cannot be created through the API yet
+}
+
+enum Currency {
+  EUR
+  USD
+  CZK
+  PLN
+  HUF
+}
+
+enum AccountAccess {
+  NONE
+  SEE
+  READ
+  WRITE
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+}
+
+enum IncomeSourceKind {
+  SALARY
+  RENTAL
+  INTEREST
+  DIVIDEND
+  FREELANCE
+  OTHER
+}
+
+enum PaymentInstrumentKind {
+  DEBIT_CARD
+  CREDIT_CARD
+}
+
+enum BalanceAdjustmentKind {
+  RECONCILIATION
+  VALUATION
+}
+
+enum BudgetCadence {
+  DAILY
+  WEEKLY
+  MONTHLY
+  YEARLY
+}
+
+enum TagEntityType {
+  TRANSACTION
+  RECEIPT_ITEM
+  EVENT
+}
+
+enum ConversionMode {
+  ECB
+  BANK
+  MANUAL
+}
+
+enum ExchangeRateSource {
+  ECB
+}
+
+enum ReceiptStatus {
+  NEW
+  PROCESSING
+  PROCESSED
+  NEEDS_REVIEW
+  FAILED
+  DUPLICATE
+}
+
+enum ReceiptBatchItemStatus {
+  QUEUED
+  IMPORTED
+  FAILED
+  DUPLICATE
+}
+
+enum ReceiptBatchPauseReason {
+  DAILY_LIMIT
+  FS_BLOCKED
+}
+
+enum FailureReason {
+  QR_NOT_FOUND
+  QR_INVALID
+  FS_TIMEOUT
+  FS_UNAVAILABLE
+  JSON_PARSE_ERROR
+  FS_NOT_FOUND
+  FS_BLOCKED
+  UNKNOWN_ERROR
+}
+
+enum ItemKind {
+  ITEM
+  DISCOUNT
+  RETURN
+  ROUNDING
+  DEPOSIT
+}
+
+enum DiscountAllocationSource {
+  AUTO_INLINE
+  AUTO_PROPORTIONAL
+  MANUAL
+}
+
+enum NormalizedUnit {
+  KG
+  L
+  PIECE
+}
+
+enum MappingSource {
+  MANUAL
+  AI
+  RULE
+}
+
+enum InboxItemStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum InboxItemType {
+  UNKNOWN_PRODUCT
+  UNKNOWN_CATEGORY
+  FAILED_IMPORT
+  AI_SUGGESTION
+  POSSIBLE_DUPLICATE
+  PRICE_WARNING
+  RECEIPT_TOTAL_MISMATCH
+  ACCOUNT_REQUIRED
+  UNREADABLE_QR
+}
+
+enum PriceAlertRuleKind {
+  MAX_PRICE
+  MIN_PRICE
+  PERCENT_CHANGE
+  MUTE
+}
+
+enum PriceAlertDirection {
+  UP
+  DOWN
+  BOTH
+}
+
+/// A login account. Users are deactivated, never deleted (plan section 26).
+model User {
+  id                 String   @id @default(uuid(7)) @db.Uuid
+  email              String   @unique @db.VarChar(254)
+  passwordHash       String   @map("password_hash") @db.VarChar(255)
+  role               Role
+  locale             Locale   @default(sk)
+  isActive           Boolean  @default(true) @map("is_active")
+  mustChangePassword Boolean  @default(false) @map("must_change_password")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  person               Person?
+  refreshTokens        RefreshToken[]
+  balanceAdjustments   BalanceAdjustment[]
+  transactions         Transaction[]
+  receipts             Receipt[]
+  receiptImportBatches ReceiptImportBatch[]
+  confirmedMappings    ItemMapping[]
+  resolvedInboxItems     InboxItem[]        @relation("InboxItemResolver")
+  priceAlertRules        PriceAlertRule[]
+  shoppingLists          ShoppingList[]          @relation("ShoppingListCreator")
+  requestedShoppingItems ShoppingListItem[]      @relation("ShoppingItemRequester")
+  promotionalOffers      PromotionalOffer[]
+  pushSubscriptions      PushSubscription[]
+  notificationPreference NotificationPreference?
+  notificationItems      NotificationItem[]
+  shoppingSessions       ShoppingSession[]
+
+  @@map("users")
+}
+
+/// A household member. Children can exist as persons without a login (decision 14).
+model Person {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @db.VarChar(100)
+  userId    String?  @unique @map("user_id") @db.Uuid
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id])
+
+  accountOwnerships AccountOwner[]
+  paymentInstruments PaymentInstrumentPerson[]
+  accounts     Account[]
+  transactions Transaction[] @relation("TransactionBeneficiary")
+  paidTransactions Transaction[] @relation("TransactionPayer")
+  receipts     Receipt[] @relation("ReceiptBeneficiary")
+  paidReceipts Receipt[] @relation("ReceiptPayer")
+  receiptItems ReceiptItem[]
+  receiptImportBatches ReceiptImportBatch[] @relation("BatchBeneficiary")
+  paidReceiptImportBatches ReceiptImportBatch[] @relation("BatchPayer")
+
+  transactionTemplates TransactionTemplate[] @relation("TemplateBeneficiary")
+  paidTransactionTemplates TransactionTemplate[] @relation("TemplatePayer")
+
+  @@map("persons")
+}
+
+/// Hashed opaque refresh tokens. Rotated on every use. All tokens of one login
+/// share a familyId, so reuse of an old token revokes the whole family.
+model RefreshToken {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  familyId  String    @map("family_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash") @db.Char(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Append-only. The `app` database role has INSERT and SELECT only (see the migration).
+/// Passwords, tokens and keys never appear in `before` or `after`.
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  actorId    String?  @map("actor_id") @db.Uuid
+  entityType String   @map("entity_type") @db.VarChar(50)
+  entityId   String?  @map("entity_id") @db.VarChar(64)
+  action     String   @db.VarChar(50)
+  before     Json?
+  after      Json?
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Key-value system settings (base currency, AI switches, ...). Edited by ADMIN only.
+model Setting {
+  key       String   @id @db.VarChar(100)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("settings")
+}
+
+/// A place where money is held. The balance is derived, never stored (plan section 8).
+model Account {
+  id             String      @id @default(uuid(7)) @db.Uuid
+  name           String      @db.VarChar(100)
+  type           AccountType
+  currency       Currency
+  openingBalance Decimal     @default(0) @map("opening_balance") @db.Decimal(14, 2)
+  openingDate    DateTime    @map("opening_date") @db.Date
+  ownerPersonId  String?     @map("owner_person_id") @db.Uuid
+  othersAccess   AccountAccess @default(WRITE) @map("others_access")
+  transferLabel  String?     @map("transfer_label") @db.VarChar(100)
+  defaultAffectsBalance Boolean @default(true) @map("default_affects_balance")
+  lenderName            String?  @map("lender_name") @db.VarChar(100)
+  originalPrincipal     Decimal? @map("original_principal") @db.Decimal(14, 2)
+  interestRatePct       Decimal? @map("interest_rate_pct") @db.Decimal(6, 4)
+  maturityDate          DateTime? @map("maturity_date") @db.Date
+  monthlyPayment        Decimal? @map("monthly_payment") @db.Decimal(14, 2)
+  archivedAt     DateTime?   @map("archived_at") @db.Timestamptz(3)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  owners   AccountOwner[]
+  incomeSources IncomeSource[]
+  paymentInstruments PaymentInstrument[]
+  owner    Person?       @relation(fields: [ownerPersonId], references: [id])
+  outgoing Transaction[] @relation("TransactionAccount")
+  incoming Transaction[] @relation("TransactionToAccount")
+  receipts Receipt[]
+  receiptImportBatches ReceiptImportBatch[]
+
+  balanceAdjustments BalanceAdjustment[]
+  transactionTemplates TransactionTemplate[]
+
+  @@map("accounts")
+}
+
+model AccountOwner {
+  accountId String @map("account_id") @db.Uuid
+  personId  String @map("person_id") @db.Uuid
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  person    Person @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@id([accountId, personId])
+  @@index([personId])
+  @@map("account_owners")
+}
+
+/// Hierarchical categories (plan section 16). Seeded in the migration, renamable by the user.
+model Category {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  nameSk    String    @map("name_sk") @db.VarChar(100)
+  nameEn    String    @map("name_en") @db.VarChar(100)
+  parentId  String?   @map("parent_id") @db.Uuid
+  sortOrder Int       @default(0) @map("sort_order")
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  parent       Category?     @relation("CategoryTree", fields: [parentId], references: [id])
+  children     Category[]    @relation("CategoryTree")
+  transactions Transaction[]
+  products             Product[]
+  budgets              CategoryBudget[]
+  transactionTemplates TransactionTemplate[]
+  priceAlertRules      PriceAlertRule[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+/// Household or category spending limit in EUR for a calendar day, ISO week, month, or year.
+model CategoryBudget {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  cadence     BudgetCadence @default(MONTHLY)
+  startsOn    DateTime      @map("starts_on") @db.Date
+  endsOn      DateTime?     @map("ends_on") @db.Date
+  isRecurring Boolean       @default(false) @map("is_recurring")
+  categoryId  String?       @map("category_id") @db.Uuid
+  limitEur    Decimal       @map("limit_eur") @db.Decimal(14, 2)
+  deletedAt   DateTime?     @map("deleted_at") @db.Timestamptz(3)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+
+  @@index([categoryId])
+  @@index([cadence, startsOn], map: "category_budgets_cadence_starts_idx")
+  @@map("category_budgets")
+}
+
+/// ECB reference rates, in units of the currency per EUR.
+model ExchangeRate {
+  currency Currency
+  rateDate DateTime           @map("rate_date") @db.Date
+  rate     Decimal            @db.Decimal(18, 8)
+  source   ExchangeRateSource
+
+  @@id([currency, rateDate])
+  @@map("exchange_rates")
+}
+
+/// An audited correction to the ledger balance at the end of one day.
+model BalanceAdjustment {
+  id            String                @id @default(uuid(7)) @db.Uuid
+  accountId     String                @map("account_id") @db.Uuid
+  kind          BalanceAdjustmentKind @default(RECONCILIATION)
+  occurredOn    DateTime              @map("occurred_on") @db.Date
+  bankBalance   Decimal               @map("bank_balance") @db.Decimal(14, 2)
+  ledgerBalance Decimal               @map("ledger_balance") @db.Decimal(40, 2)
+  amount        Decimal               @db.Decimal(40, 2)
+  createdBy     String                @map("created_by") @db.Uuid
+  createdAt     DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: NoAction)
+  creator User    @relation(fields: [createdBy], references: [id], onDelete: NoAction)
+
+  @@index([accountId, occurredOn])
+  @@map("balance_adjustments")
+}
+
+model IncomeSource {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  accountId  String           @map("account_id") @db.Uuid
+  label      String           @db.VarChar(100)
+  kind       IncomeSourceKind
+  archivedAt DateTime?        @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  account      Account               @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  transactions Transaction[]
+  templates    TransactionTemplate[]
+
+  @@unique([accountId, id])
+  @@map("income_sources")
+}
+
+/// A payment card linked to one posting account (debit card on BANK; credit cards follow in Slice 3).
+model PaymentInstrument {
+  id         String                @id @default(uuid(7)) @db.Uuid
+  accountId  String                @map("account_id") @db.Uuid
+  label      String                @db.VarChar(100)
+  kind       PaymentInstrumentKind
+  archivedAt DateTime?             @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  account              Account                   @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  holders              PaymentInstrumentPerson[]
+  transactions         Transaction[]
+  receipts             Receipt[]
+  receiptImportBatches ReceiptImportBatch[]
+  templates            TransactionTemplate[]
+
+  @@unique([accountId, id])
+  @@map("payment_instruments")
+}
+
+model PaymentInstrumentPerson {
+  paymentInstrumentId String @map("payment_instrument_id") @db.Uuid
+  personId            String @map("person_id") @db.Uuid
+
+  paymentInstrument PaymentInstrument @relation(fields: [paymentInstrumentId], references: [id], onDelete: Cascade)
+  person            Person            @relation(fields: [personId], references: [id], onDelete: Restrict)
+
+  @@id([paymentInstrumentId, personId])
+  @@index([personId])
+  @@map("payment_instrument_persons")
+}
+
+model TransactionTemplate {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  name                String          @unique @db.VarChar(100)
+  type                TransactionType
+  accountId           String          @map("account_id") @db.Uuid
+  incomeSourceId      String?         @map("income_source_id") @db.Uuid
+  paymentInstrumentId String?         @map("payment_instrument_id") @db.Uuid
+  payerPersonId       String?         @map("payer_person_id") @db.Uuid
+  categoryId          String?         @map("category_id") @db.Uuid
+  beneficiaryId       String?         @map("beneficiary_id") @db.Uuid
+  description         String?         @db.VarChar(500)
+
+  account           Account            @relation(fields: [accountId], references: [id], onDelete: NoAction)
+  incomeSource      IncomeSource?      @relation(fields: [accountId, incomeSourceId], references: [accountId, id], onDelete: Restrict, onUpdate: NoAction)
+  paymentInstrument PaymentInstrument? @relation(fields: [accountId, paymentInstrumentId], references: [accountId, id], onDelete: Restrict, onUpdate: NoAction)
+  payer             Person?            @relation("TemplatePayer", fields: [payerPersonId], references: [id], onDelete: SetNull)
+  category          Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  beneficiary       Person?            @relation("TemplateBeneficiary", fields: [beneficiaryId], references: [id], onDelete: SetNull)
+
+  @@map("transaction_templates")
+}
+
+/// The main financial entity (plan section 9). Amounts are always positive, the type gives
+/// the sign. CHECK constraints in the migration enforce the TRANSFER rules in the database.
+model Transaction {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  type                TransactionType
+  accountId           String          @map("account_id") @db.Uuid
+  incomeSourceId      String?         @map("income_source_id") @db.Uuid
+  paymentInstrumentId String?         @map("payment_instrument_id") @db.Uuid
+  payerPersonId       String?         @map("payer_person_id") @db.Uuid
+  toAccountId         String?         @map("to_account_id") @db.Uuid
+  amount              Decimal         @db.Decimal(14, 2)
+  currency            Currency
+  exchangeRate        Decimal?        @map("exchange_rate") @db.Decimal(18, 8)
+  exchangeRateDate    DateTime?       @map("exchange_rate_date") @db.Date
+  conversionMode      ConversionMode? @map("conversion_mode")
+  amountEur           Decimal         @map("amount_eur") @db.Decimal(14, 2)
+  accountAmount       Decimal         @map("account_amount") @db.Decimal(14, 2)
+  toAmount            Decimal?        @map("to_amount") @db.Decimal(14, 2)
+  affectsBalance      Boolean         @default(true) @map("affects_balance")
+  occurredOn          DateTime        @map("occurred_on") @db.Date
+  description         String?         @db.VarChar(500)
+  categoryId          String?         @map("category_id") @db.Uuid
+  eventId             String?         @map("event_id") @db.Uuid
+  beneficiaryId       String?         @map("beneficiary_id") @db.Uuid
+  merchantId          String?         @map("merchant_id") @db.Uuid
+  receiptId           String?         @unique @map("receipt_id") @db.Uuid
+  loanPaymentGroupId  String?         @map("loan_payment_group_id") @db.Uuid
+  createdBy           String          @map("created_by") @db.Uuid
+  idempotencyKey      String?         @map("idempotency_key") @db.VarChar(100)
+  deletedAt           DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  account           Account            @relation("TransactionAccount", fields: [accountId], references: [id])
+  incomeSource      IncomeSource?      @relation(fields: [accountId, incomeSourceId], references: [accountId, id], onDelete: Restrict, onUpdate: NoAction)
+  paymentInstrument PaymentInstrument? @relation(fields: [accountId, paymentInstrumentId], references: [accountId, id], onDelete: Restrict, onUpdate: NoAction)
+  payer             Person?            @relation("TransactionPayer", fields: [payerPersonId], references: [id], onDelete: Restrict)
+  toAccount         Account?           @relation("TransactionToAccount", fields: [toAccountId], references: [id])
+  category          Category?          @relation(fields: [categoryId], references: [id])
+  event             Event?             @relation(fields: [eventId], references: [id])
+  beneficiary       Person?            @relation("TransactionBeneficiary", fields: [beneficiaryId], references: [id])
+  creator           User               @relation(fields: [createdBy], references: [id])
+  merchant          Merchant?          @relation(fields: [merchantId], references: [id])
+  receipt           Receipt?           @relation(fields: [receiptId], references: [id])
+
+  @@unique([createdBy, idempotencyKey])
+  @@index([accountId, occurredOn])
+  @@index([toAccountId, occurredOn])
+  @@index([occurredOn])
+  @@index([eventId])
+  @@index([loanPaymentGroupId])
+  @@map("transactions")
+}
+
+/// A shop, identified by its company ID (IČO) once known (plan section 11).
+model Merchant {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @db.VarChar(200)
+  ico       String?  @unique @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  locations              MerchantLocation[]
+  receipts               Receipt[]
+  transactions           Transaction[]
+  itemMappings           ItemMapping[]
+  preferredShoppingItems ShoppingListItem[]
+  promotionalOffers      PromotionalOffer[]
+
+  @@map("merchants")
+}
+
+/// A store of a merchant. `addressKey` is the lower-cased address, so the same store always matches.
+model MerchantLocation {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  merchantId   String   @map("merchant_id") @db.Uuid
+  addressKey   String   @map("address_key") @db.VarChar(400)
+  street       String?  @db.VarChar(200)
+  number       String?  @db.VarChar(50)
+  municipality String?  @db.VarChar(200)
+  postalCode   String?  @map("postal_code") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  merchant Merchant  @relation(fields: [merchantId], references: [id])
+  receipts Receipt[]
+
+  @@unique([merchantId, addressKey])
+  @@map("merchant_locations")
+}
+
+/// One eKasa receipt. `uid` is unique among non-DUPLICATE rows (partial index in the migration).
+/// `rawJson` is personal data: it is never written to the audit log or to application logs.
+model Receipt {
+  id                   String         @id @default(uuid(7)) @db.Uuid
+  uid                  String         @db.VarChar(40)
+  status               ReceiptStatus
+  failureReason        FailureReason? @map("failure_reason")
+  batchItemId          String?        @unique @map("batch_item_id") @db.Uuid
+  duplicateOfReceiptId String?        @map("duplicate_of_receipt_id") @db.Uuid
+  confirmedSeparate    Boolean        @default(false) @map("confirmed_separate")
+  accountId            String?        @map("account_id") @db.Uuid
+  paymentInstrumentId  String?        @map("payment_instrument_id") @db.Uuid
+  payerPersonId        String?        @map("payer_person_id") @db.Uuid
+  beneficiaryId        String?        @map("beneficiary_id") @db.Uuid
+  merchantId           String?        @map("merchant_id") @db.Uuid
+  locationId           String?        @map("location_id") @db.Uuid
+  shoppingListId       String?        @map("shopping_list_id") @db.Uuid
+  affectsBalance       Boolean?       @map("affects_balance")
+  issuedAt             DateTime?      @map("issued_at") @db.Timestamptz(3)
+  occurredOn           DateTime?      @map("occurred_on") @db.Date
+  totalAmount          Decimal?       @map("total_amount") @db.Decimal(14, 2)
+  currency             Currency       @default(EUR)
+  receiptType          String?        @map("receipt_type") @db.VarChar(20)
+  cashRegisterCode     String?        @map("cash_register_code") @db.VarChar(50)
+  reviewReasons        String[]       @default([]) @map("review_reasons")
+  rawJson              Json?          @map("raw_json")
+  attempts             Int            @default(0)
+  importedBy           String         @map("imported_by") @db.Uuid
+  idempotencyKey       String?        @map("idempotency_key") @db.VarChar(100)
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  account           Account?                @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  paymentInstrument PaymentInstrument?      @relation(fields: [accountId, paymentInstrumentId], references: [accountId, id], onDelete: Restrict, onUpdate: NoAction)
+  payer             Person?                 @relation("ReceiptPayer", fields: [payerPersonId], references: [id], onDelete: Restrict)
+  beneficiary       Person?                 @relation("ReceiptBeneficiary", fields: [beneficiaryId], references: [id])
+  merchant          Merchant?               @relation(fields: [merchantId], references: [id])
+  location          MerchantLocation?       @relation(fields: [locationId], references: [id])
+  shoppingList      ShoppingList?           @relation(fields: [shoppingListId], references: [id], onDelete: SetNull)
+  importer          User                    @relation(fields: [importedBy], references: [id])
+  batchItem         ReceiptImportBatchItem? @relation(fields: [batchItemId], references: [id], onDelete: SetNull)
+  duplicateOf       Receipt?                @relation("ReceiptDuplicates", fields: [duplicateOfReceiptId], references: [id])
+  duplicates          Receipt[]                       @relation("ReceiptDuplicates")
+  items               ReceiptItem[]
+  discountAllocations ReceiptItemDiscountAllocation[]
+  transaction         Transaction?
+
+  @@unique([importedBy, idempotencyKey])
+  @@index([uid])
+  @@index([status, createdAt])
+  @@index([status, updatedAt])
+  @@index([occurredOn])
+  @@index([shoppingListId])
+  @@map("receipts")
+}
+
+/// Durable status for one multipart upload. Only its uploader can see the file names.
+model ReceiptImportBatch {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  accountId           String?   @map("account_id") @db.Uuid
+  paymentInstrumentId String?   @map("payment_instrument_id") @db.Uuid
+  payerPersonId       String?   @map("payer_person_id") @db.Uuid
+  beneficiaryId       String?   @map("beneficiary_id") @db.Uuid
+  affectsBalance      Boolean?  @map("affects_balance")
+  submissionKey       String?   @map("submission_key") @db.Uuid
+  expectedCount       Int?      @map("expected_count")
+  submittedAt         DateTime? @map("submitted_at") @db.Timestamptz(3)
+  importedBy          String    @map("imported_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  account           Account?                 @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  paymentInstrument PaymentInstrument?       @relation(fields: [accountId, paymentInstrumentId], references: [accountId, id], onDelete: Restrict, onUpdate: NoAction)
+  payer             Person?                  @relation("BatchPayer", fields: [payerPersonId], references: [id], onDelete: Restrict)
+  beneficiary       Person?                  @relation("BatchBeneficiary", fields: [beneficiaryId], references: [id])
+  importer          User                     @relation(fields: [importedBy], references: [id])
+  items             ReceiptImportBatchItem[]
+
+  @@index([importedBy, createdAt])
+  @@unique([importedBy, submissionKey])
+  @@map("receipt_import_batches")
+}
+
+/// QR identifiers are kept here only while pending. Photo bytes are never stored.
+model ReceiptImportBatchItem {
+  id            String                   @id @default(uuid(7)) @db.Uuid
+  batchId       String                   @map("batch_id") @db.Uuid
+  position      Int
+  fileName      String                   @map("file_name") @db.VarChar(255)
+  uid           String?                  @db.VarChar(40)
+  status        ReceiptBatchItemStatus
+  failureReason String?                 @map("failure_reason") @db.VarChar(40)
+  originalReceiptId   String? @map("original_receipt_id") @db.Uuid
+  duplicateOfPosition Int? @map("duplicate_of_position")
+  pauseReason   ReceiptBatchPauseReason? @map("pause_reason")
+  resumeAt      DateTime?                @map("resume_at") @db.Timestamptz(3)
+
+  batch   ReceiptImportBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  receipt Receipt?
+
+  @@unique([batchId, position])
+  @@index([status, resumeAt])
+  @@map("receipt_import_batch_items")
+}
+
+/// One line of a receipt. `totalPrice` is exactly what is printed (eKasa `price`),
+/// `unitPrice` and the normalized price are derived (plan section 11).
+model ReceiptItem {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  receiptId           String          @map("receipt_id") @db.Uuid
+  position            Int
+  rawName             String          @map("raw_name") @db.VarChar(200)
+  itemType            String          @map("item_type") @db.VarChar(10)
+  kind                ItemKind
+  quantity            Decimal         @db.Decimal(12, 3)
+  totalPrice          Decimal         @map("total_price") @db.Decimal(14, 2)
+  reviewedTotalPrice  Decimal?        @map("reviewed_total_price") @db.Decimal(14, 2)
+  unitPrice           Decimal?        @map("unit_price") @db.Decimal(14, 4)
+  vatRate             Decimal?        @map("vat_rate") @db.Decimal(5, 2)
+  normalizedUnit      NormalizedUnit? @map("normalized_unit")
+  normalizedUnitPrice Decimal?        @map("normalized_unit_price") @db.Decimal(14, 4)
+  productId           String?         @map("product_id") @db.Uuid
+  productVariantId    String?         @map("product_variant_id") @db.Uuid
+  mappingSource       MappingSource?  @map("mapping_source")
+  beneficiaryId       String?         @map("beneficiary_id") @db.Uuid
+  inheritsBeneficiary Boolean         @default(true) @map("inherits_beneficiary")
+  eventId             String?         @map("event_id") @db.Uuid
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  receipt           Receipt                         @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  product           Product?                        @relation(fields: [productId], references: [id])
+  productVariant    ProductVariant?                 @relation(fields: [productVariantId], references: [id])
+  beneficiary       Person?                         @relation(fields: [beneficiaryId], references: [id])
+  event             Event?                          @relation(fields: [eventId], references: [id])
+  givenDiscounts    ReceiptItemDiscountAllocation[] @relation("DiscountSource")
+  receivedDiscounts ReceiptItemDiscountAllocation[] @relation("DiscountTarget")
+
+  @@unique([receiptId, position])
+  @@index([productId])
+  @@index([eventId])
+  @@map("receipt_items")
+}
+
+/// Allocates a DISCOUNT receipt line (e.g. inline or end-of-receipt Tesco Clubcard discount)
+/// onto one or more ITEM lines on the same receipt without mutating raw eKasa `total_price`.
+model ReceiptItemDiscountAllocation {
+  id             String                   @id @default(uuid(7)) @db.Uuid
+  receiptId      String                   @map("receipt_id") @db.Uuid
+  discountItemId String                   @map("discount_item_id") @db.Uuid
+  targetItemId   String                   @map("target_item_id") @db.Uuid
+  amount         Decimal                  @db.Decimal(14, 2)
+  source         DiscountAllocationSource @default(MANUAL)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  receipt      Receipt     @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  discountItem ReceiptItem @relation("DiscountSource", fields: [discountItemId], references: [id], onDelete: Cascade)
+  targetItem   ReceiptItem @relation("DiscountTarget", fields: [targetItemId], references: [id], onDelete: Cascade)
+
+  @@unique([discountItemId, targetItemId], map: "receipt_item_discount_allocations_discount_item_id_target_item_")
+  @@index([receiptId])
+  @@index([targetItemId])
+  @@map("receipt_item_discount_allocations")
+}
+
+/// A manually assigned spending group (plan section 17). Budget is in EUR.
+enum EventRecurrence {
+  NONE
+  MONTHLY
+  YEARLY
+}
+
+enum EventDateRule {
+  FIXED_DATE
+  EASTER
+}
+
+model Event {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  name             String          @db.VarChar(100)
+  description      String?         @db.VarChar(500)
+  budget           Decimal?        @db.Decimal(14, 2)
+  startDate        DateTime?       @map("start_date") @db.Date
+  endDate          DateTime?       @map("end_date") @db.Date
+  recurrence       EventRecurrence @default(NONE)
+  dateRule         EventDateRule   @default(FIXED_DATE) @map("date_rule")
+  recurrenceMonth  Int?            @map("recurrence_month")
+  recurrenceDay    Int?            @map("recurrence_day")
+  easterOffsetDays Int?            @map("easter_offset_days")
+  leadDays         Int             @default(30) @map("lead_days")
+  seriesId         String?         @map("series_id") @db.Uuid
+  occurrenceYear   Int?            @map("occurrence_year")
+  occurrenceMonth  Int?            @map("occurrence_month")
+  deletedAt        DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  transactions     Transaction[]
+  receiptItems     ReceiptItem[]
+  shoppingLists    ShoppingList[]
+
+  @@index([seriesId])
+  @@index([recurrence])
+  @@map("events")
+}
+
+/// Active names are unique case-insensitively (expression index in the migration).
+model Tag {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  name        String          @db.VarChar(100)
+  deletedAt   DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  assignments TagAssignment[]
+
+  @@map("tags")
+}
+
+/// The application validates the polymorphic target (plan section 18).
+model TagAssignment {
+  tagId      String        @map("tag_id") @db.Uuid
+  entityType TagEntityType @map("entity_type")
+  entityId   String        @map("entity_id") @db.Uuid
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  tag        Tag           @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([tagId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@map("tag_assignments")
+}
+
+/// A brand of a product (plan section 14). The catalogue service checks names case-insensitively.
+model Brand {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  name      String    @unique @db.VarChar(100)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  products  Product[]
+
+  @@map("brands")
+}
+
+/// A product in the global catalogue (plan section 14).
+model Product {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  name        String           @db.VarChar(200)
+  brandId     String?          @map("brand_id") @db.Uuid
+  categoryId  String?          @map("category_id") @db.Uuid
+  defaultUnit NormalizedUnit?  @map("default_unit")
+  isActive    Boolean          @default(true) @map("is_active")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  brand             Brand?             @relation(fields: [brandId], references: [id])
+  category          Category?          @relation(fields: [categoryId], references: [id])
+  variants          ProductVariant[]
+  itemMappings      ItemMapping[]
+  receiptItems      ReceiptItem[]
+  priceAlertRules   PriceAlertRule[]
+  shoppingListItems ShoppingListItem[]
+  promotionalOffers PromotionalOffer[]
+
+  @@map("products")
+}
+
+/// Per-product or per-category price alert rule (MVP4 Slice 2, #164).
+model PriceAlertRule {
+  id               String               @id @default(uuid(7)) @db.Uuid
+  kind             PriceAlertRuleKind
+  productId        String?              @map("product_id") @db.Uuid
+  categoryId       String?              @map("category_id") @db.Uuid
+  unit             NormalizedUnit?
+  targetUnitPrice  Decimal?             @map("target_unit_price") @db.Decimal(14, 4)
+  thresholdPercent Int?                 @map("threshold_percent")
+  direction        PriceAlertDirection?
+  isActive         Boolean              @default(true) @map("is_active")
+  createdBy        String               @map("created_by") @db.Uuid
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?            @map("deleted_at") @db.Timestamptz(3)
+
+  product  Product?  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  creator  User      @relation(fields: [createdBy], references: [id])
+
+  @@index([productId])
+  @@index([categoryId])
+  @@map("price_alert_rules")
+}
+
+/// A size variant of a product (plan section 14).
+model ProductVariant {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  productId  String          @map("product_id") @db.Uuid
+  name       String          @db.VarChar(100) // For example "1.5L"
+  sizeAmount Decimal         @map("size_amount") @db.Decimal(12, 3)
+  sizeUnit   NormalizedUnit  @map("size_unit")
+  barcode    String?         @db.VarChar(100)
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  product           Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  itemMappings      ItemMapping[]
+  receiptItems      ReceiptItem[]
+  shoppingListItems ShoppingListItem[]
+  promotionalOffers PromotionalOffer[]
+
+  @@unique([productId, name])
+  @@map("product_variants")
+}
+
+/// Mapping of raw receipt names to a global product/variant (plan section 14 & 15).
+model ItemMapping {
+  id               String        @id @default(uuid(7)) @db.Uuid
+  merchantId       String?       @map("merchant_id") @db.Uuid
+  normalizedName   String        @map("normalized_name") @db.VarChar(200)
+  productId        String        @map("product_id") @db.Uuid
+  productVariantId String?       @map("product_variant_id") @db.Uuid
+  source           MappingSource
+  confirmedBy      String?       @map("confirmed_by") @db.Uuid
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  merchant       Merchant?       @relation(fields: [merchantId], references: [id])
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  productVariant ProductVariant? @relation(fields: [productVariantId], references: [id])
+  confirmedUser  User?           @relation(fields: [confirmedBy], references: [id])
+
+  @@unique([merchantId, normalizedName])
+  @@map("item_mappings")
+}
+
+/// An inbox item requiring user action (plan section 19).
+model InboxItem {
+  id         String          @id @default(uuid(7)) @db.Uuid
+  type       InboxItemType
+  status     InboxItemStatus @default(OPEN)
+  entityType String          @map("entity_type") @db.VarChar(50)
+  entityId   String          @map("entity_id") @db.Uuid
+  payload    Json?           @map("payload")
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt DateTime?       @map("resolved_at") @db.Timestamptz(3)
+  resolvedBy String?         @map("resolved_by") @db.Uuid
+
+  resolver   User?           @relation("InboxItemResolver", fields: [resolvedBy], references: [id])
+
+  @@unique([type, entityId])
+  @@index([status, type])
+  @@index([entityId])
+  @@map("inbox_items")
+}
+
+enum BackupKind {
+  DAILY
+  MANUAL
+  UPGRADE
+}
+
+enum BackupStatus {
+  DISABLED
+  PENDING
+  VERIFIED
+  FAILED
+}
+
+model Backup {
+  id               String        @id @db.VarChar(64)
+  kind             BackupKind
+  createdAt        DateTime      @map("created_at") @db.Timestamptz(3)
+  completedAt      DateTime?     @map("completed_at") @db.Timestamptz(3)
+  status           BackupStatus  @default(PENDING)
+  checksum         String?       @db.VarChar(64)
+  sizeBytes        BigInt?       @map("size_bytes")
+  error            String?       @db.VarChar(64)
+  cloudStatus      BackupStatus  @default(DISABLED) @map("cloud_status")
+  cloudUploadedAt  DateTime?     @map("cloud_uploaded_at") @db.Timestamptz(3)
+  cloudError       String?       @map("cloud_error") @db.VarChar(64)
+  restoreStatus    BackupStatus? @map("restore_status")
+  restoreRequestId String?       @map("restore_request_id") @db.Uuid
+  restoredAt       DateTime?     @map("restored_at") @db.Timestamptz(3)
+  restoreError     String?       @map("restore_error") @db.VarChar(64)
+
+  @@index([createdAt])
+  @@map("backups")
+}
+
+model CatalogueSyncEntry {
+  sourceKey String   @id @map("source_key") @db.VarChar(120)
+  kind      String   @db.VarChar(12)
+  entityId  String   @map("entity_id") @db.Uuid
+  base      Json
+  syncedAt  DateTime @default(now()) @map("synced_at") @db.Timestamptz(3)
+
+  @@unique([kind, entityId])
+  @@map("catalogue_sync_entries")
+}
+
+enum ShoppingListStatus {
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum ShoppingListItemStatus {
+  PENDING
+  CHECKED
+  PURCHASED
+}
+
+/// Shared household shopping list optionally linked to an Event (v0.4.0 Slice 3).
+model ShoppingList {
+  id          String             @id @default(uuid(7)) @db.Uuid
+  name        String             @db.VarChar(120)
+  status      ShoppingListStatus @default(ACTIVE)
+  isTemplate  Boolean            @default(false) @map("is_template")
+  eventId     String?            @map("event_id") @db.Uuid
+  createdById String             @map("created_by_id") @db.Uuid
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  event     Event?             @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  createdBy User               @relation("ShoppingListCreator", fields: [createdById], references: [id])
+  items     ShoppingListItem[]
+  receipts  Receipt[]
+  sessions  ShoppingSession[]
+
+  @@index([status])
+  @@index([eventId])
+  @@map("shopping_lists")
+}
+
+model ShoppingListItem {
+  id                     String                 @id @default(uuid(7)) @db.Uuid
+  listId                 String                 @map("list_id") @db.Uuid
+  productId              String?                @map("product_id") @db.Uuid
+  productVariantId       String?                @map("product_variant_id") @db.Uuid
+  customName             String?                @map("custom_name") @db.VarChar(200)
+  quantity               Decimal                @default(1) @db.Decimal(12, 3)
+  unit                   NormalizedUnit?
+  note                   String?                @db.VarChar(200)
+  status                 ShoppingListItemStatus @default(PENDING)
+  preferredMerchantId    String?                @map("preferred_merchant_id") @db.Uuid
+  purchasedReceiptItemId String?                @map("purchased_receipt_item_id") @db.Uuid
+  requestedById          String?                @map("requested_by_id") @db.Uuid
+  position               Int                    @default(0)
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  list              ShoppingList    @relation(fields: [listId], references: [id], onDelete: Cascade)
+  product           Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productVariant    ProductVariant? @relation(fields: [productVariantId], references: [id], onDelete: SetNull)
+  preferredMerchant Merchant?       @relation(fields: [preferredMerchantId], references: [id], onDelete: SetNull)
+  requestedBy       User?           @relation("ShoppingItemRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+
+  @@index([listId, status])
+  @@index([productId])
+  @@map("shopping_list_items")
+}
+
+enum OfferSource {
+  MANUAL
+  AI_LEAFLET
+  FEED_SYNC
+}
+
+/// Supermarket promotional leaflet ("leták") offer (v0.4.0 Slice 4).
+model PromotionalOffer {
+  id                  String          @id @default(uuid(7)) @db.Uuid
+  merchantId          String          @map("merchant_id") @db.Uuid
+  productId           String?         @map("product_id") @db.Uuid
+  productVariantId    String?         @map("product_variant_id") @db.Uuid
+  rawTitle            String          @map("raw_title") @db.VarChar(200)
+  promoPrice          Decimal         @map("promo_price") @db.Decimal(14, 2)
+  regularPrice        Decimal?        @map("regular_price") @db.Decimal(14, 2)
+  quantity            Decimal         @default(1) @db.Decimal(12, 3)
+  unit                NormalizedUnit?
+  sizeAmount          Decimal?        @map("size_amount") @db.Decimal(12, 3)
+  sizeUnit            NormalizedUnit? @map("size_unit")
+  normalizedUnit      NormalizedUnit? @map("normalized_unit")
+  normalizedUnitPrice Decimal?        @map("normalized_unit_price") @db.Decimal(14, 4)
+  loyaltyProgram      String?         @map("loyalty_program") @db.VarChar(60)
+  validFrom           DateTime        @map("valid_from") @db.Date
+  validTo             DateTime        @map("valid_to") @db.Date
+  source              OfferSource     @default(MANUAL)
+  externalKey         String?         @map("external_key") @db.VarChar(200)
+  createdById         String?         @map("created_by_id") @db.Uuid
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  merchant       Merchant        @relation(fields: [merchantId], references: [id])
+  product        Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productVariant ProductVariant? @relation(fields: [productVariantId], references: [id], onDelete: SetNull)
+  createdBy      User?           @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([merchantId, externalKey])
+  @@index([validFrom, validTo])
+  @@index([productId, validTo])
+  @@map("promotional_offers")
+}
+
+enum NotificationKind {
+  BUDGET_WARNING
+  BUDGET_EXCEEDED
+  PRICE_ALERT
+  LEAFLET_DEAL
+  BACKUP_FAILURE
+  RECEIPT_ATTENTION
+  SHOPPING_REQUEST
+  SYSTEM_TEST
+}
+
+/// Web Push subscription registered by one browser/PWA device for a user.
+model PushSubscription {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  endpoint     String    @unique @db.VarChar(1000)
+  p256dh       String    @db.VarChar(255)
+  auth         String    @db.VarChar(255)
+  deviceLabel  String?   @map("device_label") @db.VarChar(120)
+  failureCount Int       @default(0) @map("failure_count")
+  lastUsedAt   DateTime? @map("last_used_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+/// Per-user opt-in notification preferences (off by default, privacy mode on by default).
+model NotificationPreference {
+  userId          String   @id @map("user_id") @db.Uuid
+  enabled         Boolean  @default(false)
+  privacyMode     Boolean  @default(true) @map("privacy_mode")
+  budgetWarning   Boolean  @default(true) @map("budget_warning")
+  budgetExceeded  Boolean  @default(true) @map("budget_exceeded")
+  priceAlerts     Boolean  @default(true) @map("price_alerts")
+  leafletDeals    Boolean  @default(true) @map("leaflet_deals")
+  backupFailures  Boolean  @default(true) @map("backup_failures")
+  receiptInbox    Boolean  @default(true) @map("receipt_inbox")
+  shoppingAtShop  Boolean  @default(true) @map("shopping_at_shop")
+  quietHoursStart String?  @map("quiet_hours_start") @db.VarChar(5)
+  quietHoursEnd   String?  @map("quiet_hours_end") @db.VarChar(5)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
+}
+
+/// In-app notification feed entry (also acts as deduplication guard for alerts).
+model NotificationItem {
+  id        String           @id @default(uuid(7)) @db.Uuid
+  userId    String           @map("user_id") @db.Uuid
+  kind      NotificationKind
+  title     String           @db.VarChar(160)
+  body      String           @db.VarChar(400)
+  url       String           @db.VarChar(300)
+  dedupeKey String?          @map("dedupe_key") @db.VarChar(200)
+  readAt    DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, readAt, createdAt])
+  @@map("notification_items")
+}
+
+/// Active zero-permission "At the shop" shopping trip session for a user on a list.
+model ShoppingSession {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  listId    String    @map("list_id") @db.Uuid
+  startedAt DateTime  @default(now()) @map("started_at") @db.Timestamptz(3)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  user User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  list ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@index([listId, endedAt, expiresAt])
+  @@index([userId, endedAt, expiresAt])
+  @@map("shopping_sessions")
+}

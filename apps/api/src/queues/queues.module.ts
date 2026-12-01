@@ -1,0 +1,18 @@
+import { Module } from '@nestjs/common';
+import { AiSuggestionsService } from '../ai/ai-suggestions.service.js';
+import { BackupsController } from '../backup/backups.controller.js';
+import { BackupsService } from '../backup/backups.service.js';
+import { ExchangeRatesModule } from '../exchange-rates/exchange-rates.module.js';
+import { InboxAiController } from '../inbox/inbox-ai.controller.js';
+import { InboxModule } from '../inbox/inbox.module.js';
+import { ReceiptBatchesController } from '../receipts/receipt-batches.controller.js';
+import { ReceiptsModule } from '../receipts/receipts.module.js';
+import { QueueService } from './queue.service.js';
+
+@Module({
+  imports: [ReceiptsModule, InboxModule, ExchangeRatesModule],
+  controllers: [ReceiptBatchesController, BackupsController, InboxAiController],
+  providers: [QueueService, BackupsService, AiSuggestionsService],
+  exports: [QueueService],
+})
+export class QueuesModule {}

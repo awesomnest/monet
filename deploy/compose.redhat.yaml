@@ -1,0 +1,26 @@
+# Optional override for existing installations initialized with Red Hat RHEL 9
+# PostgreSQL 16 and Redis 7 data volumes (/var/lib/pgsql/data and /var/lib/redis/data).
+# Requires `docker login registry.redhat.io`.
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-registry.redhat.io/rhel9/postgresql-16:latest}
+    environment:
+      PGDATA: !reset null
+      POSTGRESQL_USER: migrator
+      POSTGRESQL_SHARED_BUFFERS: 128MB
+      POSTGRESQL_MAX_CONNECTIONS: "50"
+    entrypoint: !reset null
+    command: !reset null
+    configs: !reset []
+    volumes: !override
+      - pgdata:/var/lib/pgsql/data
+    cap_drop: [ALL]
+
+  redis:
+    image: ${REDIS_IMAGE:-registry.redhat.io/rhel9/redis-7:latest}
+    entrypoint: !reset null
+    command: !override ["run-redis", "--port", "16379", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "noeviction"]
+    volumes: !override
+      - redisdata:/var/lib/redis/data
+    cap_drop: [ALL]

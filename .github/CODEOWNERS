@@ -1,0 +1,13 @@
+# Require maintainer review on CI/CD, deployment, security, auth, backup, and schema paths.
+/.github/ @awesomnest/maintainers
+/deploy/ @awesomnest/maintainers
+/compose.yaml @awesomnest/maintainers
+/monet.yaml @awesomnest/maintainers
+/apps/api/Dockerfile @awesomnest/maintainers
+/apps/web/Dockerfile @awesomnest/maintainers
+/apps/api/prisma/ @awesomnest/maintainers
+/apps/api/scripts/ @awesomnest/maintainers
+/apps/api/src/auth/ @awesomnest/maintainers
+/apps/api/src/backup/ @awesomnest/maintainers
+/apps/api/src/config/ @awesomnest/maintainers
+/SECURITY.md @awesomnest/maintainers

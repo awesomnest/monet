@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in MONET
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** include `.env` secrets, backup passphrases, real bank CSVs, or personal receipt photos/codes.
+        For security vulnerabilities, use **Security → Advisories → Report a vulnerability** instead.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click '...'
+        3. Observe '...'
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MONET version / image tag
+      placeholder: "e.g. 0.3.0, stable, or commit SHA"
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment method
+      options:
+        - Local Docker Compose
+        - Docker Compose + Host Nginx
+        - TrueNAS Custom App
+        - Tailscale + Caddy (OMV / Docker)
+        - Local development (host Node.js)
+        - Other
+    validations:
+      required: true

@@ -1,0 +1,33 @@
+# Standalone Caddyfile for serving MONET behind Caddy (e.g. on a private Tailscale network
+# or public domain). Set MONET_DOMAIN in Caddy's environment (for example
+# MONET_DOMAIN=monet.your-tailnet.ts.net or MONET_DOMAIN=monet.example.com).
+# For *.ts.net hostnames, Caddy fetches certificates automatically from the local
+# Tailscale socket (/var/run/tailscale/tailscaled.sock).
+
+{$MONET_DOMAIN} {
+    @batch path /api/v1/receipts/batch
+    @other_api {
+        path /api/*
+        not path /api/v1/receipts/batch
+    }
+    request_body @batch {
+        max_size 1501MiB
+    }
+    request_body @other_api {
+        max_size 16MiB
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(self), microphone=(), geolocation=()"
+    }
+
+    # Route all API requests to the NestJS API container
+    reverse_proxy /api/* api:18481
+
+    # Route all other traffic to the web static assets served by Nginx
+    reverse_proxy * web:8080
+}

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="sk">
+  <head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="icon" type="image/svg+xml" href="/icon.svg">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#f0f1f2">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="MONET">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+    <title>MONET</title>
+    <script src="/theme-init.js"></script>
+    <style>
+      #monet-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: grid;
+        place-items: center;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        background: #f0f1f2;
+        color: #17191b;
+        font-family: system-ui, sans-serif;
+        transition: opacity 180ms ease;
+      }
+      html[data-theme='dark'] #monet-boot-splash {
+        background: #17191b;
+        color: #f2f3f4;
+      }
+      #monet-boot-splash.is-hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .monet-boot-card {
+        display: grid;
+        justify-items: center;
+        gap: 0.875rem;
+      }
+      .monet-boot-icon {
+        width: 72px;
+        height: 72px;
+        border-radius: 16px;
+        box-shadow: 0 8px 24px rgb(0 0 0 / 16%);
+      }
+      .monet-boot-title {
+        font-size: 1.5rem;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        line-height: 1;
+      }
+      .monet-boot-bar {
+        position: relative;
+        width: 112px;
+        height: 3px;
+        overflow: hidden;
+        background: #d5d9dc;
+      }
+      html[data-theme='dark'] .monet-boot-bar {
+        background: #303437;
+      }
+      .monet-boot-bar::after {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 44%;
+        background: #ff750c;
+        animation: monet-boot-slide 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      @keyframes monet-boot-slide {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(260%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #monet-boot-splash { transition: none; }
+        .monet-boot-bar::after {
+          width: 100%;
+          animation: none;
+          opacity: 0.75;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="monet-boot-splash" role="status" aria-live="polite" aria-busy="true" aria-label="MONET">
+      <div class="monet-boot-card">
+        <svg class="monet-boot-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#17191b"/>
+          <rect x="18" y="18" width="476" height="476" rx="94" fill="none" stroke="#303437" stroke-width="10"/>
+          <path d="M112 384V128h64l80 132 80-132h64v256h-60V236l-84 136-84-136v148z" fill="#ff750c"/>
+        </svg>
+        <span class="monet-boot-title">MONET</span>
+        <span class="monet-boot-bar" aria-hidden="true"></span>
+      </div>
+    </div>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+.git
+**/.env*
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.eslintcache
+apps/api/src/generated
+**/samples
+**/backups

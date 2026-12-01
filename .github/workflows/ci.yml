@@ -1,0 +1,531 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      force_full:
+        description: Force all test and local-compose jobs regardless of changed paths
+        required: false
+        default: true
+        type: boolean
+
+# Least privilege: the default token can only read the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Cancel superseded PR runs immediately to save minutes, but never abort an in-flight main build.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      is_draft: ${{ steps.changes.outputs.is_draft }}
+      api: ${{ steps.changes.outputs.api }}
+      web: ${{ steps.changes.outputs.web }}
+      deploy: ${{ steps.changes.outputs.deploy }}
+      compose_pr: ${{ steps.changes.outputs.compose_pr }}
+      needs_images: ${{ steps.changes.outputs.needs_images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect changed scopes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_DRAFT: ${{ github.event.pull_request.draft || false }}
+          FORCE_FULL: ${{ inputs.force_full || false }}
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          is_draft="false"
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$PR_DRAFT" = "true" ]; then
+            is_draft="true"
+          fi
+
+          api="false"
+          web="false"
+          deploy="false"
+          compose_pr="false"
+
+          if [ "$FORCE_FULL" = "true" ] || [ -z "$BASE_COMMIT" ] || [ "$BASE_COMMIT" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null; then
+            api="true"
+            web="true"
+            deploy="true"
+            compose_pr="true"
+          else
+            if [ "$EVENT_NAME" = "pull_request" ]; then
+              changed=$(git diff --name-only "${BASE_COMMIT}...HEAD")
+            else
+              changed=$(git diff --name-only "${BASE_COMMIT}..HEAD")
+            fi
+            echo "Changed files:"
+            printf '%s\n' "$changed"
+
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                apps/api/*)
+                  api="true"
+                  case "$file" in
+                    apps/api/Dockerfile|apps/api/prisma/migrations/*|apps/api/src/backup/*|apps/api/src/health/*|apps/api/src/auth/*|apps/api/scripts/*)
+                      compose_pr="true"
+                      ;;
+                  esac
+                  case "$file" in
+                    apps/api/Dockerfile) deploy="true" ;;
+                  esac
+                  ;;
+                apps/web/*)
+                  web="true"
+                  case "$file" in
+                    apps/web/Dockerfile)
+                      deploy="true"
+                      compose_pr="true"
+                      ;;
+                    apps/web/nginx-spa.conf|apps/web/playwright.config.ts|apps/web/e2e/*)
+                      compose_pr="true"
+                      ;;
+                  esac
+                  ;;
+                package.json|package-lock.json|.nvmrc)
+                  api="true"
+                  web="true"
+                  compose_pr="true"
+                  ;;
+                monet.yaml|compose.yaml|deploy/*|scripts/*)
+                  deploy="true"
+                  compose_pr="true"
+                  ;;
+                .github/workflows/ci.yml)
+                  api="true"
+                  web="true"
+                  deploy="true"
+                  compose_pr="true"
+                  ;;
+              esac
+            done <<< "$changed"
+          fi
+
+          needs_images="false"
+          if [ "$api" = "true" ] || [ "$web" = "true" ] || [ "$deploy" = "true" ]; then
+            needs_images="true"
+          fi
+
+          {
+            echo "is_draft=$is_draft"
+            echo "api=$api"
+            echo "web=$web"
+            echo "deploy=$deploy"
+            echo "compose_pr=$compose_pr"
+            echo "needs_images=$needs_images"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check the latest changelog entries and build version
+        if: github.event_name == 'push' || github.base_ref == 'main'
+        env:
+          BASE_COMMIT: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/check-changelog.mjs "$BASE_COMMIT"
+
+      - name: Audit lockfile dependencies without npm ci
+        run: |
+          npm audit --audit-level=critical
+          npm audit --omit=dev --audit-level=high
+
+      - name: Validate deployment bundles
+        if: steps.changes.outputs.deploy == 'true' || github.event_name == 'push'
+        env:
+          API_IMAGE_REF: ghcr.io/awesomnest/monet-api:compose-check
+          WEB_IMAGE_REF: ghcr.io/awesomnest/monet-web:compose-check
+          WEB_ORIGIN: https://monet.example.test
+          TRUENAS_BIND_IP: 192.0.2.10
+          TRUENAS_PROXY_IP: 192.0.2.20
+          TRUENAS_DATA_DIR: /mnt/tank/apps/monet
+          API_IMAGE: ghcr.io/awesomnest/monet-api
+          WEB_IMAGE: ghcr.io/awesomnest/monet-web
+          MONET_IMAGE_TAG: compose-check
+          MONET_DOMAIN: monet-test.example.test
+          TS_HOSTNAME: monet-test
+          TS_AUTHKEY: compose-check
+          POSTGRES_ADMIN_PASSWORD: compose-check-admin
+          MIGRATOR_DB_PASSWORD: compose-check
+          APP_DB_PASSWORD: compose-check
+          REDIS_PASSWORD: compose-check
+          JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
+        run: |
+          MONET_ENV_DIR=$(mktemp -d)
+          export MONET_ENV_DIR
+          for service in postgres redis migrate api; do
+            printf 'COMPOSE_TEST_VALUE=env-file-content\n' > "$MONET_ENV_DIR/$service.env"
+          done
+          for target in nginx truenas; do
+            rendered="$MONET_ENV_DIR/$target.yaml"
+            python3 deploy/render-compose.py "$target" /dev/null "$MONET_ENV_DIR" > "$rendered"
+            docker compose -f "$rendered" config --quiet
+            if grep -q env-file-content "$rendered"; then
+              echo "Service env file contents leaked into the $target bundle"
+              exit 1
+            fi
+          done
+          python3 - "$MONET_ENV_DIR/nginx.yaml" "$MONET_ENV_DIR/truenas.yaml" <<'PY'
+          import json
+          import sys
+
+          for path in sys.argv[1:]:
+              with open(path) as manifest_file:
+                  manifest = json.load(manifest_file)
+              assert manifest["services"]["postgres"]["image"] == "postgres:16", path
+              assert "-c shared_buffers=128MB -c max_connections=50" in " ".join(manifest["services"]["postgres"]["command"]), path
+              assert manifest["services"]["redis"]["image"] == "redis:7", path
+              redis_cmd = " ".join(manifest["services"]["redis"]["command"])
+              assert "--maxmemory 96mb" in redis_cmd and "--maxmemory-policy noeviction" in redis_cmd, path
+          with open(sys.argv[2]) as manifest_file:
+              truenas = json.load(manifest_file)
+          assert truenas["x-portals"][0]["host"] == "monet.example.test"
+          PY
+          # Verify optional Red Hat override still renders cleanly for legacy volumes.
+          python3 deploy/render-compose.py truenas /dev/null "$MONET_ENV_DIR" --datastores redhat > "$MONET_ENV_DIR/truenas-redhat.yaml"
+          docker compose -f "$MONET_ENV_DIR/truenas-redhat.yaml" config --quiet
+          # Verify monet.yaml (Tailscale + Caddy) with env-driven MONET_DOMAIN and public datastores.
+          out="$MONET_ENV_DIR/monet.yaml.json"
+          docker compose --env-file /dev/null -f monet.yaml config --format json > "$out"
+          python3 - "$out" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1]) as manifest_file:
+              services = json.load(manifest_file)["services"]
+          assert all(int(service["mem_limit"]) > 0 for service in services.values())
+          assert services["postgres"]["image"] == "postgres:16"
+          assert "-c shared_buffers=128MB -c max_connections=50" in " ".join(services["postgres"]["command"])
+          assert services["redis"]["image"] == "redis:7"
+          redis_cmd = " ".join(services["redis"]["command"])
+          assert "--maxmemory 96mb" in redis_cmd and "--maxmemory-policy noeviction" in redis_cmd
+          assert services["tailscale"]["environment"]["TS_SOCKET"] == "/var/run/tailscale/tailscaled.sock"
+          assert services["tailscale"]["environment"]["TS_HOSTNAME"] == "monet-test"
+          assert services["caddy"]["environment"]["MONET_DOMAIN"] == "monet-test.example.test"
+          caddy_entry = " ".join(services["caddy"]["entrypoint"])
+          assert "max_size 1501MiB" in caddy_entry and "max_size 16MiB" in caddy_entry
+          assert "Strict-Transport-Security" in caddy_entry
+          assert "X-Content-Type-Options" in caddy_entry
+          assert sum(int(service["mem_limit"]) for name, service in services.items()
+                     if name != "migrate") <= 1536 * 1024**2
+          PY
+          export API_IMAGE_REF=ghcr.io/awesomnest/monet-api:compose-upgrade-check
+          export WEB_IMAGE_REF=ghcr.io/awesomnest/monet-web:compose-upgrade-check
+          python3 deploy/render-compose.py truenas /dev/null "$MONET_ENV_DIR" \
+            --upgrade-from "$MONET_ENV_DIR/truenas.yaml" > "$MONET_ENV_DIR/truenas-next.yaml"
+          docker compose -f "$MONET_ENV_DIR/truenas-next.yaml" config --quiet
+          if TRUENAS_DATA_DIR=/mnt/tank/apps/other python3 deploy/render-compose.py \
+            truenas /dev/null "$MONET_ENV_DIR" --upgrade-from "$MONET_ENV_DIR/truenas.yaml" > /dev/null; then
+            echo "TrueNAS upgrade accepted a different data directory"
+            exit 1
+          fi
+
+  test-web:
+    needs: [preflight]
+    if: >-
+      needs.preflight.outputs.is_draft != 'true' &&
+      needs.preflight.outputs.web == 'true' &&
+      needs.preflight.outputs.api != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint -w apps/web
+      - run: npm run build -w apps/web
+      - run: npm run test:coverage -w apps/web
+
+  test:
+    needs: [preflight]
+    if: >-
+      needs.preflight.outputs.is_draft != 'true' &&
+      needs.preflight.outputs.api == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # Official public images so pull requests from external forks run CI without registry secrets.
+      postgres:
+        image: postgres:16
+        env:
+          TZ: Europe/Bratislava
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-admin-password
+          POSTGRES_DB: monet
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -q -d monet -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      redis:
+        image: redis:7
+        # Throwaway CI service, only reachable from the runner itself.
+        ports: ["127.0.0.1:6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      NODE_ENV: test
+      COOKIE_SECURE: "false"
+      MIGRATE_DATABASE_URL: postgresql://migrator:ci-only-password@127.0.0.1:5432/monet
+      DATABASE_URL: postgresql://app:ci-only-app-password@127.0.0.1:5432/monet
+      REDIS_URL: redis://127.0.0.1:6379
+      JWT_SECRET: ci-only-jwt-secret-not-used-anywhere-else
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Create migrator and limited app roles
+        run: |
+          PGPASSWORD=ci-only-admin-password psql -h 127.0.0.1 -U postgres -d monet -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE migrator LOGIN PASSWORD 'ci-only-password';
+          ALTER DATABASE monet OWNER TO migrator;
+          CREATE ROLE app LOGIN PASSWORD 'ci-only-app-password' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+          GRANT CONNECT ON DATABASE monet TO app;
+          SQL
+      - run: npx prisma generate
+        working-directory: apps/api
+      - name: Check Prisma schema matches SQL migrations (zero drift)
+        run: node scripts/check-prisma-drift.mjs
+      - name: Lint API
+        run: npm run lint -w apps/api
+      - name: Lint Web
+        if: needs.preflight.outputs.web == 'true'
+        run: npm run lint -w apps/web
+      - name: Build API
+        run: npm run build -w apps/api
+      - name: Build Web
+        if: needs.preflight.outputs.web == 'true'
+        run: npm run build -w apps/web
+      - name: Check OpenAPI generated from the built controllers and DTOs
+        run: |
+          NODE_ENV=development node apps/api/dist/main.js &
+          api_pid=$!
+          trap 'kill "$api_pid"' EXIT
+          curl -fsS --retry 8 --retry-connrefused --retry-delay 1 http://127.0.0.1:18481/api/v1/openapi.json |
+            jq -e '.paths["/api/v1/transactions/income"].post.requestBody
+              and .components.schemas.ImportReceiptDto.properties.qrPayload
+              and (.paths["/api/v1/auth/login"].post.security == [])
+              and .paths["/api/v1/events/upcoming"].get
+              and .paths["/api/v1/shopping-lists"].get
+              and .paths["/api/v1/leaflets/offers"].get
+              and .paths["/api/v1/receipts/{id}/discounts/{discountItemId}/allocations"].put'
+      - name: Unit tests & coverage (API)
+        run: npm run test:coverage -w apps/api
+      - name: Unit tests & coverage (Web)
+        if: needs.preflight.outputs.web == 'true'
+        run: npm run test:coverage -w apps/web
+      - name: Run the API integration suite without internet access
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          REDIS_CONTAINER: ${{ job.services.redis.id }}
+          MIGRATE_DATABASE_URL: postgresql://migrator:ci-only-password@postgres:5432/monet
+          DATABASE_URL: postgresql://app:ci-only-app-password@postgres:5432/monet
+          REDIS_URL: redis://redis:6379
+        run: bash scripts/test-offline.sh "$POSTGRES_CONTAINER" "$REDIS_CONTAINER"
+
+  local-compose:
+    needs: [preflight]
+    if: >-
+      needs.preflight.outputs.is_draft != 'true' && (
+        (github.event_name == 'push' && needs.preflight.outputs.needs_images == 'true') ||
+        (github.event_name == 'pull_request' && needs.preflight.outputs.compose_pr == 'true') ||
+        (github.event_name == 'workflow_dispatch' && inputs.force_full)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build local API image (Buildx cached)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          load: true
+          tags: monet-local-api:latest
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build local Web image (Buildx cached)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          load: true
+          tags: monet-local-web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+      - name: Start a clean local stack
+        run: |
+          ./scripts/init-env.sh
+          docker compose up --no-build --wait
+      - name: Check the login page and API through the web port
+        shell: bash
+        run: |
+          curl -fsS -D /tmp/login-headers.txt http://127.0.0.1:18480/login | grep -q 'id="app"'
+          grep -qi '^X-Content-Type-Options: nosniff' /tmp/login-headers.txt
+          grep -qi '^X-Frame-Options: DENY' /tmp/login-headers.txt
+          grep -qi '^Content-Security-Policy: .*script-src .self. .wasm-unsafe-eval.' /tmp/login-headers.txt
+          curl -fsS http://127.0.0.1:18480/api/v1/ready |
+            jq -e '.status == "ok" and .checks.database and .checks.redis and .checks.queues'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:18480/api/v1/openapi.json)" = 404
+          . ./.env
+          jq -n --arg email "$ADMIN_EMAIL" --arg password "$ADMIN_PASSWORD" '{email: $email, password: $password}' |
+            curl -fsS -H 'Content-Type: application/json' --data-binary @- http://127.0.0.1:18480/api/v1/auth/login |
+            jq -e '.bootstrap == true and (.accessToken | length > 0)'
+      - name: Verify backup, restore and the upgrade checkpoint
+        run: ./scripts/test-backup-restore.sh monet-local-api
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Run Playwright real-browser smoke suite (Desktop + Mobile)
+        shell: bash
+        run: |
+          npm ci --workspace=apps/web --include-workspace-root=false
+          npx --workspace=apps/web playwright install --with-deps chromium
+          set -a
+          . ./.env
+          set +a
+          BASE_URL=http://127.0.0.1:18480 npm run test:browser -w apps/web
+      - name: Show Compose status on failure
+        if: failure()
+        run: docker compose ps --all
+
+  build-images:
+    needs: [preflight, test, test-web, local-compose]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'push' &&
+      needs.preflight.result == 'success' &&
+      needs.preflight.outputs.needs_images == 'true' &&
+      !contains(fromJson('["failure","cancelled"]'), needs.test.result) &&
+      !contains(fromJson('["failure","cancelled"]'), needs.test-web.result) &&
+      !contains(fromJson('["failure","cancelled"]'), needs.local-compose.result)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the documented build version
+        id: build-version
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          echo "version=$version+$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "patch_date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # --- Build and Scan API Image ---
+      - name: Build API Image (local load)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          pull: true
+          load: true
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+          build-args: |
+            OS_PATCH_DATE=${{ steps.build-version.outputs.patch_date }}
+          tags: |
+            ghcr.io/awesomnest/monet-api:${{ github.sha }}
+            ghcr.io/awesomnest/monet-api:dev
+          labels: org.opencontainers.image.version=${{ steps.build-version.outputs.version }}
+
+      - name: Verify the migration script in the API image
+        env:
+          API_IMAGE: ghcr.io/awesomnest/monet-api:${{ github.sha }}
+        run: docker run --rm --network none --entrypoint node "$API_IMAGE" --check /opt/app-root/src/monet-deploy-migrate.mjs
+
+      - name: Scan API Image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/awesomnest/monet-api:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'HIGH,CRITICAL'
+
+      - name: Push API Image
+        run: |
+          docker push ghcr.io/awesomnest/monet-api:${{ github.sha }}
+          docker push ghcr.io/awesomnest/monet-api:dev
+
+      # --- Build and Scan Web Image ---
+      - name: Build Web Image (local load)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          pull: true
+          load: true
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+          build-args: |
+            OS_PATCH_DATE=${{ steps.build-version.outputs.patch_date }}
+            MONET_BUILD_SHA=${{ github.sha }}
+          tags: |
+            ghcr.io/awesomnest/monet-web:${{ github.sha }}
+            ghcr.io/awesomnest/monet-web:dev
+          labels: org.opencontainers.image.version=${{ steps.build-version.outputs.version }}
+
+      - name: Scan Web Image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/awesomnest/monet-web:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'HIGH,CRITICAL'
+
+      - name: Push Web Image
+        run: |
+          docker push ghcr.io/awesomnest/monet-web:${{ github.sha }}
+          docker push ghcr.io/awesomnest/monet-web:dev
+      - name: Document the published build
+        env:
+          BUILD_VERSION: ${{ steps.build-version.outputs.version }}
+        run: |
+          printf '## MONET %s\n\n' "$BUILD_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          printf 'API and web images use tags `%s` and `dev`.\n\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          printf '[Changelog](%s/%s/blob/%s/CHANGELOG.md)\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

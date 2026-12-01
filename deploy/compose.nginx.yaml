@@ -1,0 +1,9 @@
+services:
+  api:
+    ports:
+      - "127.0.0.1:${API_PUBLISHED_PORT:-18481}:18481"
+    environment:
+      TRUSTED_PROXY_IPS: ${MONET_INGRESS_GATEWAY:-172.29.81.1}
+  web:
+    ports:
+      - "127.0.0.1:${WEB_PUBLISHED_PORT:-18480}:8080"

@@ -1,0 +1,25 @@
+name: Feature Request
+description: Suggest an improvement or new capability for MONET
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What household finance or price-tracking problem would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior you would expect.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Offline / privacy considerations
+      description: Does this require internet access or external APIs? How should it behave offline?
+    validations:
+      required: false

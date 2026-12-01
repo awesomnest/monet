@@ -1,0 +1,37 @@
+{
+  "name": "monet",
+  "version": "0.4.0",
+  "private": true,
+  "description": "MONET: household finance and price intelligence platform",
+  "license": "AGPL-3.0-only",
+  "scarfSettings": {
+    "enabled": false
+  },
+  "engines": {
+    "node": ">=22.18.0 <23"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
+  "overrides": {
+    "@prisma/config@7.10.1": {
+      "effect": "3.22.5"
+    },
+    "js-beautify@2.0.3": {
+      "glob": "14.0.6"
+    },
+    "editorconfig@3.0.2": {
+      "minimatch": "11.0.9"
+    }
+  },
+  "scripts": {
+    "dev:api": "npm run start:dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:coverage": "npm run test:coverage --workspaces --if-present",
+    "test:e2e": "npm run test:e2e -w apps/api",
+    "check:prisma-drift": "node --env-file-if-exists=.env scripts/check-prisma-drift.mjs"
+  }
+}

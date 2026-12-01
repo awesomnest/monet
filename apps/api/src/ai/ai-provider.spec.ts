@@ -1,0 +1,274 @@
+import { ConfigService } from '@nestjs/config';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppConfig } from '../config/app-config.js';
+import type { Env } from '../config/env.js';
+import { classifyProduct, classifyProductsBatch, testAiConnection } from './ai-provider.js';
+import {
+  aiConnection,
+  aiCredential,
+  aiEndpoint,
+  encryptAiApiKey,
+  isValidAiRetryInterval,
+  normalizeAiModels,
+  parseAiModels,
+  type AiSettings,
+} from './ai-settings.js';
+
+const config = new AppConfig(new ConfigService<Env, true>({
+  JWT_SECRET: 'ai-test-signing-secret-at-least-32-characters',
+  OPENAI_API_KEY: 'openai-test-key',
+  AZURE_OPENAI_API_KEY: 'azure-test-key',
+  GEMINI_API_KEY: 'gemini-test-key',
+  LOCAL_AI_API_KEY: 'local-test-key',
+}));
+const connectionFor = (settings: AiSettings) => aiConnection(settings, aiCredential(settings, config));
+
+describe('AI provider connection', () => {
+  it('uses the Azure v1 route and only the selected provider credential', () => {
+    const endpoint = 'https://example.openai.azure.com';
+    expect(connectionFor({ aiProvider: 'AZURE_OPENAI', aiModel: 'deployment', aiEndpoint: endpoint })).toEqual({
+      provider: 'AZURE_OPENAI', model: 'deployment', models: ['deployment'], url: `${endpoint}/openai/v1/chat/completions`,
+      headers: { 'api-key': 'azure-test-key' },
+    });
+    expect(connectionFor({ aiProvider: 'LOCAL', aiModel: 'local', aiEndpoint: 'https://local.test/v1' })).toEqual({
+      provider: 'LOCAL', model: 'local', models: ['local'], url: 'https://local.test/v1/chat/completions',
+      headers: { Authorization: 'Bearer local-test-key' },
+    });
+    expect(connectionFor({ aiProvider: 'GEMINI', aiModel: 'gemini-2.5-flash, gemini-2.5-flash-lite' })).toEqual({
+      provider: 'GEMINI', model: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      headers: { Authorization: 'Bearer gemini-test-key' },
+    });
+    expect(aiConnection({ aiProvider: 'GEMINI', aiModel: 'gemini-2.5-flash' }, {})).toBeNull();
+    expect(connectionFor({ aiProvider: 'OFF', aiModel: 'ignored' })).toBeNull();
+    expect(connectionFor({ aiProvider: 'OPENAI' })).toBeNull();
+  });
+
+  it('parses, deduplicates, and validates comma-separated model lists and retry intervals', () => {
+    expect(parseAiModels(' gemini-2.5-flash , , gemini-2.5-flash-lite, gemini-2.5-flash ')).toEqual([
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+    ]);
+    expect(normalizeAiModels(' , , ')).toBeUndefined();
+    expect(normalizeAiModels('a\nb')).toBeUndefined();
+    expect(normalizeAiModels(Array.from({ length: 11 }, (_, i) => `m-${i}`).join(', '))).toBeUndefined();
+    expect(normalizeAiModels(Array.from({ length: 10 }, (_, i) => `m-${i}`).join(','))).toBe(
+      Array.from({ length: 10 }, (_, i) => `m-${i}`).join(', '),
+    );
+
+    expect(isValidAiRetryInterval(0)).toBe(true);
+    expect(isValidAiRetryInterval(5)).toBe(true);
+    expect(isValidAiRetryInterval(60)).toBe(true);
+    expect(isValidAiRetryInterval(1440)).toBe(true);
+    expect(isValidAiRetryInterval(-1)).toBe(false);
+    expect(isValidAiRetryInterval(4)).toBe(false);
+    expect(isValidAiRetryInterval(1441)).toBe(false);
+    expect(isValidAiRetryInterval(10.5)).toBe(false);
+  });
+
+  it('prefers a saved key and rejects it if the provider or endpoint changes', () => {
+    const settings = { aiProvider: 'LOCAL', aiModel: 'local', aiEndpoint: 'https://local.test/v1' } as const;
+    const saved = { ...settings, encryptedAiApiKey: encryptAiApiKey('saved-local-key', settings, config) };
+    expect(connectionFor(saved)?.headers).toEqual({ Authorization: 'Bearer saved-local-key' });
+    expect(connectionFor({ ...saved, aiEndpoint: 'https://other.test/v1' })).toBeNull();
+    expect(connectionFor({ ...saved, aiProvider: 'AZURE_OPENAI' })).toBeNull();
+    expect(aiConnection(settings, {})?.headers).toEqual({});
+  });
+
+  it('requires HTTPS and checks the Azure resource hostname', () => {
+    expect(aiEndpoint('AZURE_OPENAI', 'https://example.openai.azure.com/openai/v1/')).toBe('https://example.openai.azure.com');
+    expect(aiEndpoint('AZURE_OPENAI', 'https://example.openai.azure.com.example/v1')).toBeUndefined();
+    expect(aiEndpoint('LOCAL', 'https://user:key@local.test/v1')).toBeUndefined();
+    expect(aiEndpoint('LOCAL', 'http://local.test/v1')).toBeUndefined();
+  });
+});
+
+describe('AI provider response', () => {
+  const connection = connectionFor({ aiProvider: 'OPENAI', aiModel: 'fixture' })!;
+  const geminiFallback = connectionFor({
+    aiProvider: 'GEMINI',
+    aiModel: 'gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash',
+  })!;
+  const input = { rawName: 'MRKVA VAZ', merchantName: 'Test shop' };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('surfaces a safe timeout when the request is aborted', async () => {
+    const signal = AbortSignal.abort();
+    const fetch = vi.fn((_url, init: RequestInit) => {
+      init.signal?.throwIfAborted();
+      return Promise.resolve(new Response());
+    });
+    vi.stubGlobal('fetch', fetch);
+    await expect(classifyProduct(connection, input, signal)).rejects.toMatchObject({ message: 'AI_TIMEOUT', retryable: true });
+    expect(fetch).not.toHaveBeenCalled();
+
+    const active = new AbortController();
+    const slowFetch = vi.fn((_url, init: RequestInit) => {
+      active.abort();
+      init.signal?.throwIfAborted();
+      return Promise.resolve(new Response());
+    });
+    vi.stubGlobal('fetch', slowFetch);
+    await expect(classifyProduct(connection, input, active.signal)).rejects.toMatchObject({ message: 'AI_TIMEOUT', retryable: true });
+    expect(slowFetch).toHaveBeenCalledWith(connection.url, expect.objectContaining({ signal: active.signal, redirect: 'error' }));
+  });
+
+  it('retries an unavailable provider without exposing its response', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('provider diagnostic', { status: 503 })));
+    await expect(classifyProduct(connection, input, new AbortController().signal)).rejects.toMatchObject({
+      message: 'AI_PROVIDER_UNAVAILABLE', retryable: true,
+    });
+  });
+
+  it('falls back across comma-separated models on 429, 404, and truncated responses', async () => {
+    const calledModels: string[] = [];
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { model: string };
+      calledModels.push(body.model);
+      if (body.model === 'gemini-2.5-flash') return new Response('rate limited', { status: 429 });
+      if (body.model === 'gemini-2.5-flash-lite') return new Response('not found', { status: 404 });
+      return Response.json({
+        choices: [{
+          finish_reason: 'stop',
+          message: {
+            content: JSON.stringify({
+              productName: 'Carrot', categoryName: 'Vegetables', defaultUnit: 'KG', variant: null, confidence: 0.9,
+            }),
+          },
+        }],
+      });
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    const result = await classifyProduct(geminiFallback, input, new AbortController().signal);
+    expect(calledModels).toEqual(['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']);
+    expect(result).toEqual({
+      productName: 'Carrot', categoryName: 'Vegetables', defaultUnit: 'KG', variant: null, confidence: 0.9,
+    });
+  });
+
+  it('fails fast on 401/403 without calling fallback models', async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response('bad key', { status: 401 }));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(classifyProduct(geminiFallback, input, new AbortController().signal)).rejects.toMatchObject({
+      message: 'AI_PROVIDER_REJECTED', retryable: false,
+    });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves retryable failure when an earlier fallback model hit 429 and a later one hit 404', async () => {
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { model: string };
+      if (body.model === 'gemini-2.5-flash') return new Response('quota', { status: 429 });
+      return new Response('missing model', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(classifyProduct(geminiFallback, input, new AbortController().signal)).rejects.toMatchObject({
+      message: 'AI_PROVIDER_UNAVAILABLE', retryable: true,
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('tests every configured model and reports per-model outcomes', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { model: string };
+      if (body.model === 'gemini-2.5-flash') return new Response('quota', { status: 429 });
+      if (body.model === 'gemini-2.5-flash-lite') return Response.json({ choices: [{ message: { content: 'OK' } }] });
+      return new Response('unknown model', { status: 404 });
+    }));
+
+    await expect(testAiConnection(geminiFallback, new AbortController().signal)).resolves.toEqual({
+      ok: true,
+      models: [
+        { model: 'gemini-2.5-flash', ok: false, error: 'AI_PROVIDER_UNAVAILABLE' },
+        { model: 'gemini-2.5-flash-lite', ok: true },
+        { model: 'gemini-2.0-flash', ok: false, error: 'AI_PROVIDER_REJECTED' },
+      ],
+    });
+
+    const authFetch = vi.fn().mockResolvedValue(new Response('bad key', { status: 401 }));
+    vi.stubGlobal('fetch', authFetch);
+    await expect(testAiConnection(geminiFallback, new AbortController().signal)).resolves.toEqual({
+      ok: false,
+      models: [
+        { model: 'gemini-2.5-flash', ok: false, error: 'AI_PROVIDER_REJECTED' },
+        { model: 'gemini-2.5-flash-lite', ok: false, error: 'AI_PROVIDER_REJECTED' },
+        { model: 'gemini-2.0-flash', ok: false, error: 'AI_PROVIDER_REJECTED' },
+      ],
+    });
+    expect(authFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('classifies multiple products in a single batch call, scales max_tokens, and ignores invalid entries', async () => {
+    const batchFetch = vi.fn().mockResolvedValue(Response.json({
+      choices: [{
+        message: {
+          content: JSON.stringify([
+            {
+              index: 0,
+              classification: {
+                productName: 'Carrot', categoryName: 'Vegetables', defaultUnit: 'KG', variant: null, confidence: 0.92,
+              },
+            },
+            { index: 1, classification: null },
+            {
+              index: 2,
+              classification: {
+                productName: 'Bad', categoryName: null, defaultUnit: null, variant: null, confidence: 0.5, unexpected: true,
+              },
+            },
+          ]),
+        },
+      }],
+    }));
+    vi.stubGlobal('fetch', batchFetch);
+
+    const results = await classifyProductsBatch(
+      connection,
+      [input, { rawName: 'UNKNOWN', merchantName: 'Test shop' }, { rawName: 'INVALID', merchantName: 'Test shop' }],
+      new AbortController().signal,
+    );
+    expect(batchFetch).toHaveBeenCalledTimes(1);
+    expect(results).toEqual([
+      { productName: 'Carrot', categoryName: 'Vegetables', defaultUnit: 'KG', variant: null, confidence: 0.92 },
+      null,
+      null,
+    ]);
+
+    const hundredItems = Array.from({ length: 100 }, (_, index) => ({
+      rawName: `ITEM ${index}`,
+      merchantName: 'Test shop',
+    }));
+    const geminiBatchFetch = vi.fn().mockResolvedValue(Response.json({
+      choices: [{ message: { content: '[]' } }],
+    }));
+    vi.stubGlobal('fetch', geminiBatchFetch);
+    await classifyProductsBatch(geminiFallback, hundredItems, new AbortController().signal);
+    const body = JSON.parse((geminiBatchFetch.mock.calls[0]![1] as RequestInit).body as string) as { max_tokens: number };
+    expect(body.max_tokens).toBe(32_000);
+  });
+
+  it('rejects oversized provider responses via Content-Length or streaming cap', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response('{}', { status: 200, headers: { 'Content-Length': String(2 * 1024 * 1024) } }),
+    ));
+    await expect(classifyProduct(connection, input, new AbortController().signal)).rejects.toMatchObject({
+      message: 'AI_PROVIDER_UNAVAILABLE', retryable: true,
+    });
+
+    const chunk = new Uint8Array(600_000).fill(0x20);
+    const oversizedStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(chunk);
+        controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(oversizedStream, { status: 200 })));
+    await expect(classifyProduct(connection, input, new AbortController().signal)).rejects.toMatchObject({
+      message: 'AI_PROVIDER_UNAVAILABLE', retryable: true,
+    });
+  });
+});

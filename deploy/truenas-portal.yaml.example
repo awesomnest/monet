@@ -1,0 +1,6 @@
+x-portals:
+  - name: Web UI
+    scheme: https
+    host: monet.example.com
+    port: 443
+    path: /

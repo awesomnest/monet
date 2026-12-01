@@ -1,0 +1,173 @@
+name: monet-local
+
+x-backup-environment: &backup-environment
+  BACKUP_DIR: /var/lib/monet/backups
+  BACKUP_PASSPHRASE_FILE: /run/monet-backup-secrets/passphrase
+  BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
+  BACKUP_RCLONE_PASSWORD_FILE: /run/monet-backup-secrets/rclone-password
+  BACKUP_RESTORE_DATABASE_URL_FILE: /run/monet-backup-secrets/restore-database-url
+
+x-backup-volumes: &backup-volumes
+  - ${BACKUP_HOST_DIR:-backupdata}:/var/lib/monet/backups
+  - ${BACKUP_SECRETS_DIR:-./backups/secrets}:/run/monet-backup-secrets:ro
+
+services:
+  postgres:
+    image: postgres:16
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
+    environment:
+      TZ: ${TZ:-Europe/Bratislava}
+      PGPORT: "15432"
+      POSTGRES_DB: ${POSTGRES_DB:-monet}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}
+      MIGRATOR_DB_PASSWORD: ${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in .env}
+    configs:
+      - source: postgres_init
+        target: /docker-entrypoint-initdb.d/10-migrator.sh
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [data]
+    healthcheck:
+      # TCP skips the temporary server used during first-time initialization.
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -q -d "$${POSTGRES_DB}" -U migrator']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  redis:
+    image: redis:7
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - exec docker-entrypoint.sh redis-server --port 16379 --appendonly yes --maxmemory 96mb --maxmemory-policy noeviction --requirepass "$${REDIS_PASSWORD}"
+    volumes:
+      - redisdata:/data
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", 'REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli -p 16379 ping | grep -qx PONG']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    # Build once for both the migration job and the API service.
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["node", "/opt/app-root/src/monet-deploy-migrate.mjs"]
+    environment:
+      <<: *backup-environment
+      POSTGRES_ADMIN_URL: postgresql://postgres:${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in .env}@postgres:15432/${POSTGRES_DB:-monet}
+      MIGRATE_DATABASE_URL: postgresql://migrator:${MIGRATOR_DB_PASSWORD:?set MIGRATOR_DB_PASSWORD in .env}@postgres:15432/${POSTGRES_DB:-monet}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}
+    networks: [data]
+    volumes: *backup-volumes
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  api:
+    image: ${COMPOSE_PROJECT_NAME}-api
+    pull_policy: never
+    environment:
+      <<: *backup-environment
+      TZ: ${TZ:-Europe/Bratislava}
+      API_HOST: api-ingress
+      DATABASE_URL: postgresql://app:${APP_DB_PASSWORD:?set APP_DB_PASSWORD in .env}@postgres:15432/${POSTGRES_DB:-monet}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}@redis:16379
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      CATALOGUE_SOURCE_URL: ${CATALOGUE_SOURCE_URL:-}
+      CATALOGUE_GITHUB_REPO: ${CATALOGUE_GITHUB_REPO:-}
+      CATALOGUE_GITHUB_BRANCH: ${CATALOGUE_GITHUB_BRANCH:-main}
+      CATALOGUE_GITHUB_PATH: ${CATALOGUE_GITHUB_PATH:-catalogue.json}
+      CATALOGUE_GITHUB_TOKEN: ${CATALOGUE_GITHUB_TOKEN:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      LOCAL_AI_API_KEY: ${LOCAL_AI_API_KEY:-}
+      EKASA_DAILY_CAP: ${EKASA_DAILY_CAP:-200}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      WEB_ORIGIN: http://127.0.0.1:${WEB_PORT:-18480}
+      COOKIE_SECURE: "false"
+      ALLOW_INSECURE_HTTP: "true"
+    networks:
+      default:
+        aliases: [api-ingress]
+      data: {}
+    volumes: *backup-volumes
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://api-ingress:18481/api/v1/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "127.0.0.1:${WEB_PORT:-18480}:8080"
+    configs:
+      - source: api_proxy
+        target: /opt/app-root/etc/nginx.default.d/monet-api.conf
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/v1/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+configs:
+  postgres_init:
+    content: |
+      #!/bin/sh
+      psql --username "$${POSTGRES_USER}" --dbname "$${POSTGRES_DB}" \
+        --set=ON_ERROR_STOP=1 \
+        --set=migrator_password="$${MIGRATOR_DB_PASSWORD}" \
+        --set=monet_db="$${POSTGRES_DB}" <<'SQL'
+      CREATE ROLE migrator LOGIN PASSWORD :'migrator_password';
+      ALTER DATABASE :"monet_db" OWNER TO migrator;
+      SQL
+  api_proxy:
+    content: |
+      resolver 127.0.0.11 valid=5s ipv6=off;
+      set $$monet_api api-ingress:18481;
+
+      location /api/ {
+          client_max_body_size 16m;
+          location = /api/v1/receipts/batch {
+              client_max_body_size 1501m;
+              proxy_pass http://$$monet_api;
+          }
+          proxy_http_version 1.1;
+          proxy_request_buffering off;
+          proxy_pass http://$$monet_api;
+          proxy_set_header Host $$http_host;
+      }
+
+networks:
+  data:
+    internal: true
+
+volumes:
+  backupdata:
+  pgdata:
+  redisdata:
