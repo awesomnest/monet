@@ -8,7 +8,7 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 
 ### Changed
 
-- Documented `MONET_IMAGE_TAG`, `API_IMAGE`, `WEB_IMAGE`, `WEB_ORIGIN`, and the `monet.yaml` `COOKIE_SECURE` requirement in `.env.example` and `README.md` so `.env` files generated via `scripts/init-env.sh` include all OMV/Tailscale deployment options.
+- Added `--omv` mode (`--tag`, `--domain`, `--hostname`, `--output`) to `scripts/init-env.sh` to generate `monet.yaml` production `.env` files with `COOKIE_SECURE=true` and no local `127.0.0.1` connection URLs, and documented `MONET_IMAGE_TAG`, `API_IMAGE`, `WEB_IMAGE`, `WEB_ORIGIN`, and the `monet.yaml` `COOKIE_SECURE` requirement in `.env.example`, `README.md`, and `deploy/README.md`.
 - Switched published GHCR container package names from `ghcr.io/awesomnest/monet-api` and `ghcr.io/awesomnest/monet-web` to `ghcr.io/awesomnest/monet-app-api` and `ghcr.io/awesomnest/monet-app-web` across CI, release image tagging, `monet.yaml`, and `deploy/README.md` so the public repository uses dedicated packages without sharing legacy private builds.
 
 ## [0.4.0] - 2026-12-01
