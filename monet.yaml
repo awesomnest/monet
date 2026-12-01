@@ -65,7 +65,7 @@ services:
 
   migrate:
     container_name: monet_migrate
-    image: ${API_IMAGE:-ghcr.io/awesomnest/monet-api}:${MONET_IMAGE_TAG:-stable}
+    image: ${API_IMAGE:-ghcr.io/awesomnest/monet-app-api}:${MONET_IMAGE_TAG:-stable}
     restart: "no"
     command: ["node", "/opt/app-root/src/monet-deploy-migrate.mjs"]
     environment:
@@ -84,7 +84,7 @@ services:
 
   api:
     container_name: monet_api
-    image: ${API_IMAGE:-ghcr.io/awesomnest/monet-api}:${MONET_IMAGE_TAG:-stable}
+    image: ${API_IMAGE:-ghcr.io/awesomnest/monet-app-api}:${MONET_IMAGE_TAG:-stable}
     restart: unless-stopped
     environment:
       <<: *backup-environment
@@ -155,7 +155,7 @@ services:
 
   web:
     container_name: monet_web
-    image: ${WEB_IMAGE:-ghcr.io/awesomnest/monet-web}:${MONET_IMAGE_TAG:-stable}
+    image: ${WEB_IMAGE:-ghcr.io/awesomnest/monet-app-web}:${MONET_IMAGE_TAG:-stable}
     restart: unless-stopped
     depends_on:
       api:

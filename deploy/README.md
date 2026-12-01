@@ -1,6 +1,6 @@
 # Deploying MONET
 
-MONET supports three production deployment targets using the same published container images (`ghcr.io/awesomnest/monet-api` and `ghcr.io/awesomnest/monet-web`) and public Docker Hub datastores (`postgres:16` and `redis:7`):
+MONET supports three production deployment targets using the same published container images (`ghcr.io/awesomnest/monet-app-api` and `ghcr.io/awesomnest/monet-app-web`) and public Docker Hub datastores (`postgres:16` and `redis:7`):
 
 1. **[Docker Compose + Host Nginx (or reverse proxy)](#option-a-docker-compose--host-nginx)** — Uses [`compose.base.yaml`](compose.base.yaml) + [`compose.nginx.yaml`](compose.nginx.yaml).
 2. **[TrueNAS Custom App](#option-b-truenas-custom-app)** — Renders a single paste-ready YAML manifest via [`render-compose.py`](render-compose.py).
@@ -12,7 +12,7 @@ Requires **Docker Compose v2.33.1 or later**. Each installation keeps its own st
 
 ## Container Image Tags
 
-- **Stable releases:** `ghcr.io/awesomnest/monet-api:stable` and `ghcr.io/awesomnest/monet-web:stable` (or a pinned release tag such as `:0.3.0`).
+- **Stable releases:** `ghcr.io/awesomnest/monet-app-api:stable` and `ghcr.io/awesomnest/monet-app-web:stable` (or a pinned release tag such as `:0.3.0`).
 - **Commit builds (`main`):** `:<commit-sha>` and the moving `:dev` channel.
 - Always deploy matching API and Web tags together.
 - Never share a database between `:dev` and `:stable` — Prisma migrations are forward-only.
@@ -25,8 +25,8 @@ Requires **Docker Compose v2.33.1 or later**. Each installation keeps its own st
 Create a local `.env.deploy` file describing the installation:
 
 ```dotenv
-API_IMAGE_REF=ghcr.io/awesomnest/monet-api:stable
-WEB_IMAGE_REF=ghcr.io/awesomnest/monet-web:stable
+API_IMAGE_REF=ghcr.io/awesomnest/monet-app-api:stable
+WEB_IMAGE_REF=ghcr.io/awesomnest/monet-app-web:stable
 MONET_ENV_DIR=/etc/monet
 WEB_ORIGIN=https://monet.example.com
 ```
