@@ -3,7 +3,7 @@
 # Combined running memory limits: 1,344 MiB (migrate uses a separate 256 MiB while running).
 # See deploy/README.md for configuration, backups, and upgrades.
 
-name: monet
+name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}
 
 x-backup-environment: &backup-environment
   BACKUP_DIR: /var/lib/monet/backups
@@ -18,7 +18,7 @@ x-backup-volumes: &backup-volumes
 
 services:
   postgres:
-    container_name: monet_postgres
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_postgres
     image: ${POSTGRES_IMAGE:-postgres:16}
     restart: unless-stopped
     command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=50"]
@@ -43,7 +43,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   redis:
-    container_name: monet_redis
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_redis
     image: ${REDIS_IMAGE:-redis:7}
     restart: unless-stopped
     environment:
@@ -64,7 +64,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   migrate:
-    container_name: monet_migrate
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_migrate
     image: ${API_IMAGE:-ghcr.io/awesomnest/monet-app-api}:${MONET_IMAGE_TAG:-stable}
     restart: "no"
     command: ["node", "/opt/app-root/src/monet-deploy-migrate.mjs"]
@@ -83,13 +83,13 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   api:
-    container_name: monet_api
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_api
     image: ${API_IMAGE:-ghcr.io/awesomnest/monet-app-api}:${MONET_IMAGE_TAG:-stable}
     restart: unless-stopped
     environment:
       <<: *backup-environment
       TZ: ${TZ:-Europe/Bratislava}
-      NODE_ENV: production
+      NODE_ENV: ${NODE_ENV:-production}
       API_PORT: 18481
       MONET_DOMAIN: ${MONET_DOMAIN:-}
       TS_HOSTNAME: ${TS_HOSTNAME:-monet}
@@ -154,7 +154,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   web:
-    container_name: monet_web
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_web
     image: ${WEB_IMAGE:-ghcr.io/awesomnest/monet-app-web}:${MONET_IMAGE_TAG:-stable}
     restart: unless-stopped
     depends_on:
@@ -171,7 +171,7 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   tailscale:
-    container_name: monet_tailscale
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_tailscale
     image: ${TS_IMAGE:-tailscale/tailscale:v1.104.7}
     restart: unless-stopped
     environment:
@@ -190,7 +190,7 @@ services:
     mem_limit: 128m
 
   caddy:
-    container_name: monet_caddy
+    container_name: ${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}_caddy
     image: ${CADDY_IMAGE:-caddy:2-alpine}
     restart: unless-stopped
     network_mode: "service:tailscale"

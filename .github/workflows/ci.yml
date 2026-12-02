@@ -196,15 +196,25 @@ jobs:
           # Verify optional Red Hat override still renders cleanly for legacy volumes.
           python3 deploy/render-compose.py truenas /dev/null "$MONET_ENV_DIR" --datastores redhat > "$MONET_ENV_DIR/truenas-redhat.yaml"
           docker compose -f "$MONET_ENV_DIR/truenas-redhat.yaml" config --quiet
-          # Verify monet.yaml (Tailscale + Caddy) with env-driven MONET_DOMAIN and public datastores.
+          # Verify monet.yaml (Tailscale + Caddy) with env-driven MONET_DOMAIN, multi-instance naming, and public datastores.
           out="$MONET_ENV_DIR/monet.yaml.json"
+          out_dev="$MONET_ENV_DIR/monet.dev.json"
+          out_custom="$MONET_ENV_DIR/monet.custom.json"
           docker compose --env-file /dev/null -f monet.yaml config --format json > "$out"
-          python3 - "$out" <<'PY'
+          NODE_ENV=development docker compose --env-file /dev/null -f monet.yaml config --format json > "$out_dev"
+          NODE_ENV=development COMPOSE_PROJECT_NAME=monet-staging docker compose --env-file /dev/null -f monet.yaml config --format json > "$out_custom"
+          python3 - "$out" "$out_dev" "$out_custom" <<'PY'
           import json
           import sys
 
           with open(sys.argv[1]) as manifest_file:
-              services = json.load(manifest_file)["services"]
+              manifest = json.load(manifest_file)
+          services = manifest["services"]
+          assert manifest["name"] == "monet_production"
+          assert manifest["volumes"]["pgdata"]["name"] == "monet_production_pgdata"
+          assert services["api"]["environment"]["NODE_ENV"] == "production"
+          for name, service in services.items():
+              assert service["container_name"] == f"monet_production_{name}", name
           assert all(int(service["mem_limit"]) > 0 for service in services.values())
           assert services["postgres"]["image"] == "postgres:16"
           assert "-c shared_buffers=128MB -c max_connections=50" in " ".join(services["postgres"]["command"])
@@ -220,6 +230,22 @@ jobs:
           assert "X-Content-Type-Options" in caddy_entry
           assert sum(int(service["mem_limit"]) for name, service in services.items()
                      if name != "migrate") <= 1536 * 1024**2
+
+          with open(sys.argv[2]) as manifest_file:
+              dev_manifest = json.load(manifest_file)
+          assert dev_manifest["name"] == "monet_development"
+          assert dev_manifest["volumes"]["pgdata"]["name"] == "monet_development_pgdata"
+          assert dev_manifest["services"]["api"]["environment"]["NODE_ENV"] == "development"
+          for name, service in dev_manifest["services"].items():
+              assert service["container_name"] == f"monet_development_{name}", name
+
+          with open(sys.argv[3]) as manifest_file:
+              custom_manifest = json.load(manifest_file)
+          assert custom_manifest["name"] == "monet-staging"
+          assert custom_manifest["volumes"]["pgdata"]["name"] == "monet-staging_pgdata"
+          assert custom_manifest["services"]["api"]["environment"]["NODE_ENV"] == "development"
+          for name, service in custom_manifest["services"].items():
+              assert service["container_name"] == f"monet-staging_{name}", name
           PY
           export API_IMAGE_REF=ghcr.io/awesomnest/monet-app-api:compose-upgrade-check
           export WEB_IMAGE_REF=ghcr.io/awesomnest/monet-app-web:compose-upgrade-check
