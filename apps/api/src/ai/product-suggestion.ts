@@ -129,6 +129,9 @@ function normalizeVariant(value: unknown): unknown {
 export const classificationSchema = z.strictObject({
   productName,
   categoryName: categoryName.nullish(),
+  categoryNameSk: categoryName.nullish(),
+  categoryNameEn: categoryName.nullish(),
+  parentCategoryName: categoryName.nullish(),
   defaultUnit: z.preprocess(normalizeDefaultUnit, unit.nullish()),
   variant: z.preprocess(
     normalizeVariant,
@@ -148,6 +151,9 @@ export const suggestionSchema = z.object({
   productVariantId: z.uuid().optional(),
   categoryId: z.uuid().optional(),
   categoryName: categoryName.optional(),
+  categoryNameSk: categoryName.optional(),
+  categoryNameEn: categoryName.optional(),
+  parentCategoryName: categoryName.optional(),
   defaultUnit: unit.optional(),
   variant: z.object(variant).optional(),
 }).refine((value) => Boolean(value.productId || value.productName));

@@ -2,7 +2,7 @@ import { ConfigService } from '@nestjs/config';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppConfig } from '../config/app-config.js';
 import type { Env } from '../config/env.js';
-import { classifyProduct, classifyProductsBatch, testAiConnection } from './ai-provider.js';
+import { classifyProduct, classifyProductsBatch, clearAiModelCooldowns, testAiConnection } from './ai-provider.js';
 import {
   aiConnection,
   aiCredential,
@@ -90,7 +90,10 @@ describe('AI provider response', () => {
     aiModel: 'gemini-2.5-flash, gemini-2.5-flash-lite, gemini-2.0-flash',
   })!;
   const input = { rawName: 'MRKVA VAZ', merchantName: 'Test shop' };
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearAiModelCooldowns();
+  });
 
   it('surfaces a safe timeout when the request is aborted', async () => {
     const signal = AbortSignal.abort();
@@ -396,5 +399,91 @@ describe('AI provider response', () => {
       },
       null,
     ]);
+  });
+
+  it('sets Gemini reasoning_effort, skips 429-cooled models on follow-up batches, groups by merchant, and sends category prompt', async () => {
+    const calledModels: string[] = [];
+    const bodies: Array<{
+      model: string;
+      reasoning_effort?: string;
+      messages: { role: string; content: string }[];
+    }> = [];
+    const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as (typeof bodies)[number];
+      calledModels.push(body.model);
+      bodies.push(body);
+      if (body.model === 'gemini-2.5-flash') {
+        return new Response('rate limit', { status: 429 });
+      }
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify([
+              {
+                index: 0,
+                classification: {
+                  productName: 'Benzín',
+                  categoryName: 'Pohonné hmoty',
+                  categoryNameSk: 'Pohonné hmoty',
+                  categoryNameEn: 'Fuel',
+                  parentCategoryName: 'Doprava',
+                  defaultUnit: 'L',
+                  variant: null,
+                  confidence: 0.94,
+                },
+              },
+              {
+                index: 1,
+                classification: {
+                  productName: 'Banány',
+                  categoryName: 'Ovocie',
+                  categoryNameSk: null,
+                  categoryNameEn: null,
+                  parentCategoryName: null,
+                  defaultUnit: 'KG',
+                  variant: null,
+                  confidence: 0.99,
+                },
+              },
+            ]),
+          },
+        }],
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const categories = [
+      { nameSk: 'Doprava', nameEn: 'Transport', parentName: null },
+      { nameSk: 'Ovocie', nameEn: 'Fruit', parentName: 'Potraviny' },
+    ];
+    const items = [
+      { rawName: 'Natural Ultra 95', merchantName: 'DALITRANS' },
+      { rawName: 'Banány voľné', merchantName: 'TESCO' },
+    ];
+
+    const first = await classifyProductsBatch(geminiFallback, items, new AbortController().signal, categories);
+    expect(calledModels).toEqual(['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
+    expect(bodies[0]!.reasoning_effort).toBe('none');
+    expect(bodies[1]!.reasoning_effort).toBe('none');
+    expect(bodies[0]!.messages[0]!.content).toContain('Doprava / Transport');
+    expect(bodies[0]!.messages[0]!.content).toContain('Potraviny > Ovocie / Fruit');
+    expect(JSON.parse(bodies[0]!.messages[1]!.content)).toEqual({
+      groups: [
+        { merchantName: 'DALITRANS', items: [{ index: 0, rawName: 'Natural Ultra 95' }] },
+        { merchantName: 'TESCO', items: [{ index: 1, rawName: 'Banány voľné' }] },
+      ],
+    });
+    expect(first[0]).toMatchObject({
+      productName: 'Benzín',
+      categoryName: 'Pohonné hmoty',
+      categoryNameSk: 'Pohonné hmoty',
+      categoryNameEn: 'Fuel',
+      parentCategoryName: 'Doprava',
+    });
+
+    // Next batch skips gemini-2.5-flash while on cooldown.
+    calledModels.length = 0;
+    await classifyProductsBatch(geminiFallback, items, new AbortController().signal, categories);
+    expect(calledModels).toEqual(['gemini-2.5-flash-lite']);
   });
 });

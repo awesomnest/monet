@@ -11,6 +11,15 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 - Added `--omv` mode (`--tag`, `--domain`, `--hostname`, `--output`) to `scripts/init-env.sh` to generate `monet.yaml` production `.env` files with `COOKIE_SECURE=true` and no local `127.0.0.1` connection URLs, and documented `MONET_IMAGE_TAG`, `API_IMAGE`, `WEB_IMAGE`, `WEB_ORIGIN`, and the `monet.yaml` `COOKIE_SECURE` requirement in `.env.example`, `README.md`, and `deploy/README.md`.
 - Switched published GHCR container package names from `ghcr.io/awesomnest/monet-api` and `ghcr.io/awesomnest/monet-web` to `ghcr.io/awesomnest/monet-app-api` and `ghcr.io/awesomnest/monet-app-web` across CI, release image tagging, `monet.yaml`, and `deploy/README.md` so the public repository uses dedicated packages without sharing legacy private builds.
 
+### Added
+
+- Auto-create and link bilingual AI-suggested categories (`categoryNameSk` / `categoryNameEn` + optional `parentCategoryName` within the 3-level limit) via `CategoriesService.findOrCreateFromAi` when approving suggestions in Inbox, bulk **Accept by confidence**, or receipt item classification; pass existing household categories in AI prompts so AI reuses existing categories first; and display suggested variants and new-category creation status in `ReceiptClassificationPanel.vue`.
+
+### Changed
+
+- Reduced AI API calls and token costs across `ai-provider.ts`, `ai-suggestions.service.ts`, `queue.service.ts`, and `inbox.service.ts`: set `reasoning_effort` (`none` for `gemini-2.5-flash*`, `low` for `gemini-2.5-pro`/`gemini-3*`), compacted batch requests by grouping items per merchant, normalized `rawName`/`merchantName` deduplication, reused existing open `AI_SUGGESTION`s and unique local `Product.name` matches with zero AI calls, added a 60s per-model `429` cooldown with immediate deferred `aiRetryAfter` backoff instead of rapid BullMQ retry loops, preserved product matches on variant-size collisions, and skipped sibling `AI_SUGGESTION`s already resolved in `minimumConfidence` bulk approvals.
+- Updated `README.md` and AI settings help text (`en.ts`, `sk.ts`) to note that existing household category names are sent alongside receipt item and merchant names.
+
 ### Fixed
 
 - Coerced common AI product unit aliases (`g`/`gr`/`ml`/`dl`/`cl`/`ks`/`pcs`) and numeric `sizeAmount` values into normalized `KG`/`L`/`PIECE` decimals in `classificationSchema` (`apps/api/src/ai/product-suggestion.ts`), clarified conversion rules in AI prompts (`apps/api/src/ai/ai-provider.ts`), accepted `null` `finish_reason` on complete responses, and preserved product suggestions when only `variant` cannot be parsed instead of dropping the whole item.

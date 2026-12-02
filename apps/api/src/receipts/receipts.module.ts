@@ -1,4 +1,5 @@
 import { Module, forwardRef } from '@nestjs/common';
+import { CategoriesModule } from '../categories/categories.module.js';
 import { ReceiptDraftService } from './receipt-draft.service.js';
 import { ReceiptClassificationService } from './receipt-classification.service.js';
 import { ProductsModule } from '../products/products.module.js';
@@ -13,7 +14,7 @@ import { ReceiptsService } from './receipts.service.js';
 import { InboxModule } from '../inbox/inbox.module.js';
 
 @Module({
-  imports: [forwardRef(() => InboxModule), EventsModule, TagsModule, ProductsModule],
+  imports: [forwardRef(() => InboxModule), CategoriesModule, EventsModule, TagsModule, ProductsModule],
   controllers: [ReceiptsController, ReceiptItemsController],
   providers: [ReceiptClassificationService, ReceiptDraftService, ReceiptsService, ReceiptBatchService, EkasaClient, ReceiptImageSlot],
   exports: [EkasaClient, ReceiptsService, ReceiptBatchService, ReceiptDraftService],

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
+import { clearAiModelCooldowns } from '../src/ai/ai-provider.js';
 import { AiSuggestionsService } from '../src/ai/ai-suggestions.service.js';
 import { AppModule } from '../src/app.module.js';
 import { AppConfig } from '../src/config/app-config.js';
@@ -417,7 +418,7 @@ describe('MONET API (integration)', () => {
         const body = JSON.parse(init?.body as string) as { model: string; messages: { role: string; content: string }[] };
         const payload = JSON.parse(body.messages.find((message) => message.role === 'user')!.content) as
           | { rawName: string; merchantName: string | null }
-          | { index: number; rawName: string; merchantName: string | null }[];
+          | { groups: { merchantName: string | null; items: { index: number; rawName: string }[] }[] };
         const toProposal = (rawName: string) => {
           if (!names.includes(rawName)) return null;
           return {
@@ -429,20 +430,23 @@ describe('MONET API (integration)', () => {
             ...(rawName === names[3] ? { unexpected: 'discard' } : {}),
           };
         };
-        if (Array.isArray(payload)) {
-          for (const item of payload) {
+        if ('groups' in payload) {
+          const items = payload.groups.flatMap((group) =>
+            group.items.map((item) => ({ ...item, merchantName: group.merchantName })),
+          );
+          for (const item of items) {
             if (!names.includes(item.rawName)) continue;
-            expect(item).toMatchObject({ rawName: item.rawName, merchantName: merchant });
+            expect(item.merchantName).toBe(merchant);
             expect(body.model).toBe('fixture-model');
             classified.push(item.rawName);
           }
-          if (payload.some((item) => item.rawName === names[4])) {
+          if (items.some((item) => item.rawName === names[4])) {
             return Response.json({ detail: key }, { status: 401 });
           }
           return Response.json({
             choices: [{
               message: {
-                content: JSON.stringify(payload.map((item) => ({
+                content: JSON.stringify(items.map((item) => ({
                   index: item.index,
                   classification: names.includes(item.rawName) ? toProposal(item.rawName) : null,
                 }))),
@@ -606,8 +610,10 @@ describe('MONET API (integration)', () => {
 
         const parsed = JSON.parse(userMessage) as
           | { rawName: string; merchantName: string | null }
-          | { index: number; rawName: string; merchantName: string | null }[];
-        const items = Array.isArray(parsed) ? parsed : [{ index: 0, ...parsed }];
+          | { groups: { merchantName: string | null; items: { index: number; rawName: string }[] }[] };
+        const items = 'groups' in parsed
+          ? parsed.groups.flatMap((group) => group.items.map((item) => ({ ...item, merchantName: group.merchantName })))
+          : [{ index: 0, ...parsed }];
         batchSizesSeen.push(items.length);
 
         if (mode === 'fallback' && body.model === 'gemini-primary') {
@@ -625,7 +631,7 @@ describe('MONET API (integration)', () => {
           };
         };
 
-        if (!Array.isArray(parsed)) {
+        if (!('groups' in parsed)) {
           return Response.json({
             choices: [{ message: { content: JSON.stringify(classifyOne(parsed.rawName)) } }],
           });
@@ -796,6 +802,157 @@ describe('MONET API (integration)', () => {
             data: { status: 'DISMISSED', resolvedAt: new Date() },
           });
         } finally {
+          clearAiModelCooldowns();
+          ekasa.fetchFn = origEkasaFetch;
+          provider.mockRestore();
+        }
+      }
+    }, 20_000);
+
+    it('auto-creates bilingual AI categories on approval, reuses open suggestions/exact products with zero AI calls, and avoids sibling bulk errors', async () => {
+      const http = request(server);
+      const admin = { Authorization: `Bearer ${(await login(email('admin')).expect(200)).body.accessToken}` };
+      const adult = { Authorization: `Bearer ${(await login(email('adult')).expect(200)).body.accessToken}` };
+      const settingsPath = '/api/v1/settings';
+      const inboxPath = '/api/v1/inbox';
+
+      const currentSetting = (await http.get(settingsPath).set(admin).expect(200)).body;
+      const off = (await http.put(settingsPath).set(admin).send({
+        aiProvider: 'OFF', updatedAt: currentSetting.updatedAt,
+      }).expect(200)).body;
+
+      const merchant = `Bilingual Shop ${RUN}`;
+      const existingProductName = `Local Exact Match ${RUN}`;
+      const existingCategory = await prisma.category.create({
+        data: { nameSk: `Doprava ${RUN}`, nameEn: `Transport ${RUN}` },
+      });
+      const existingProduct = await prisma.product.create({
+        data: { name: existingProductName, categoryId: existingCategory.id, defaultUnit: 'PIECE' },
+      });
+
+      let aiFetchCalls = 0;
+      const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        aiFetchCalls++;
+        const body = JSON.parse(init?.body as string) as { messages: { role: string; content: string }[] };
+        const user = JSON.parse(body.messages.find((m) => m.role === 'user')!.content) as {
+          rawName?: string;
+          groups?: { merchantName: string | null; items: { index: number; rawName: string }[] }[];
+        };
+        const classify = (rawName: string) => ({
+          productName: `Benzín ${rawName}`,
+          categoryName: `Pohonné hmoty ${RUN}`,
+          categoryNameSk: `Pohonné hmoty ${RUN}`,
+          categoryNameEn: `Fuel ${RUN}`,
+          parentCategoryName: `Doprava ${RUN}`,
+          defaultUnit: 'L',
+          variant: { name: '1 L', sizeAmount: 1, sizeUnit: 'L' },
+          confidence: 0.96,
+        });
+        if (!user.groups) {
+          return Response.json({ choices: [{ message: { content: JSON.stringify(classify(user.rawName!)) } }] });
+        }
+        const items = user.groups.flatMap((group) => group.items);
+        return Response.json({
+          choices: [{
+            message: {
+              content: JSON.stringify(items.map((item) => ({ index: item.index, classification: classify(item.rawName) }))),
+            },
+          }],
+        });
+      });
+
+      const ekasa = app.get(EkasaClient);
+      const origEkasaFetch = ekasa.fetchFn;
+      const itemsByUid = new Map<string, string[]>();
+      ekasa.fetchFn = (_url, init) => {
+        const uid = (JSON.parse(init?.body as string) as { receiptId: string }).receiptId;
+        const names = itemsByUid.get(uid) ?? [];
+        return Promise.resolve(Response.json({
+          returnValue: 0,
+          receipt: {
+            receiptId: uid,
+            ico: '77665544',
+            issueDate: '23.04.2026 10:00:00',
+            totalPrice: names.length,
+            type: 'PD',
+            organization: { ico: '77665544', name: merchant },
+            items: names.map((name) => ({ name, itemType: 'K', quantity: 1, price: 1 })),
+          },
+        }));
+      };
+
+      try {
+        const account = await prisma.account.create({
+          data: { name: `Bilingual account ${RUN}`, type: 'BANK', currency: 'EUR', openingDate: new Date('2026-01-01') },
+        });
+        const uid1 = `O-${randomUUID().replaceAll('-', '').toUpperCase()}`;
+        const rawFuel = `Natural Ultra 95 ${RUN}`;
+        itemsByUid.set(uid1, [rawFuel, existingProductName]);
+        const r1 = await http.post('/api/v1/receipts').set(adult).send({ qrPayload: uid1, accountId: account.id }).expect(201);
+        const r1Lines = await prisma.receiptItem.findMany({ where: { receiptId: r1.body.id as string }, orderBy: { position: 'asc' } });
+
+        const enabled = await http.put(settingsPath).set(admin).send({
+          aiProvider: 'GEMINI',
+          aiModel: 'gemini-2.5-flash',
+          aiApiKey: 'bilingual-test-key',
+          updatedAt: off.updatedAt,
+        }).expect(200);
+
+        await vi.waitFor(async () => {
+          expect(await prisma.inboxItem.count({
+            where: { entityId: { in: r1Lines.map((l) => l.id) }, type: 'AI_SUGGESTION', status: 'OPEN' },
+          })).toBe(2);
+        }, { timeout: 8_000 });
+
+        // Exact local product match resolved without an AI call: only 1 AI call for rawFuel!
+        expect(aiFetchCalls).toBe(1);
+        const localSuggestion = await prisma.inboxItem.findUniqueOrThrow({
+          where: { type_entityId: { type: 'AI_SUGGESTION', entityId: r1Lines[1]!.id } },
+        });
+        expect(localSuggestion.payload).toMatchObject({ productId: existingProduct.id, confidence: 1 });
+
+        // A second receipt with different casing/whitespace reuses the open AI_SUGGESTION with 0 extra AI calls.
+        const uid2 = `O-${randomUUID().replaceAll('-', '').toUpperCase()}`;
+        itemsByUid.set(uid2, [`  ${rawFuel.toUpperCase()}  `]);
+        const r2 = await http.post('/api/v1/receipts').set(adult).send({ qrPayload: uid2, accountId: account.id }).expect(201);
+        const r2Lines = await prisma.receiptItem.findMany({ where: { receiptId: r2.body.id as string } });
+        await app.get(QueueService).dispatchAiSuggestions(true);
+        await vi.waitFor(async () => {
+          expect(await prisma.inboxItem.count({
+            where: { entityId: r2Lines[0]!.id, type: 'AI_SUGGESTION', status: 'OPEN' },
+          })).toBe(1);
+        }, { timeout: 8_000 });
+        expect(aiFetchCalls).toBe(1);
+
+        // Bulk resolve by confidence approves both lines cleanly (no false INBOX_ITEM_ALREADY_CLOSED) and auto-creates bilingual category.
+        const bulk = await http.post(`${inboxPath}/bulk-resolve`).set(adult).send({ minimumConfidence: 0.9 }).expect(201);
+        expect(bulk.body.every((entry: { success: boolean }) => entry.success)).toBe(true);
+
+        const createdCategory = await prisma.category.findFirstOrThrow({
+          where: { nameSk: `Pohonné hmoty ${RUN}`, deletedAt: null },
+        });
+        expect(createdCategory).toMatchObject({
+          nameSk: `Pohonné hmoty ${RUN}`,
+          nameEn: `Fuel ${RUN}`,
+          parentId: existingCategory.id,
+        });
+        const fuelProduct = await prisma.product.findFirstOrThrow({
+          where: { name: `Benzín ${rawFuel}` },
+        });
+        expect(fuelProduct.categoryId).toBe(createdCategory.id);
+        expect(await prisma.inboxItem.count({
+          where: { type: 'UNKNOWN_CATEGORY', entityId: fuelProduct.id, status: 'OPEN' },
+        })).toBe(0);
+      } finally {
+        try {
+          const current = (await http.get(settingsPath).set(admin).expect(200)).body;
+          await http.put(settingsPath).set(admin).send({ aiProvider: 'OFF', updatedAt: current.updatedAt }).expect(200);
+          await prisma.inboxItem.updateMany({
+            where: { type: 'AI_SUGGESTION', status: 'OPEN' },
+            data: { status: 'DISMISSED', resolvedAt: new Date() },
+          });
+        } finally {
+          clearAiModelCooldowns();
           ekasa.fetchFn = origEkasaFetch;
           provider.mockRestore();
         }

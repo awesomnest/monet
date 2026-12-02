@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { AccountAccessService, readableReceipts } from '../accounts/account-access.service.js';
 import { aiSuggestionsEnabled } from '../ai/ai-settings.js';
 import { suggestionSchema } from '../ai/product-suggestion.js';
+import { CategoriesService } from '../categories/categories.service.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { InboxService } from '../inbox/inbox.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
@@ -24,6 +25,7 @@ export class ReceiptClassificationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: AccountAccessService,
+    private readonly categories: CategoriesService,
     private readonly receipts: ReceiptsService,
     private readonly inbox: InboxService,
     private readonly products: ProductsService,
@@ -136,6 +138,14 @@ export class ReceiptClassificationService {
             throw new ConflictException('AI_SUGGESTION_CHANGED');
           }
           ({ productId, productVariantId: variantId, categoryId, variant: proposedVariant } = suggestion);
+          if (!categoryId && (suggestion.categoryNameSk || suggestion.categoryNameEn || suggestion.categoryName)) {
+            categoryId = await this.categories.findOrCreateFromAi({
+              name: suggestion.categoryName,
+              nameSk: suggestion.categoryNameSk,
+              nameEn: suggestion.categoryNameEn,
+              parentName: suggestion.parentCategoryName,
+            }, actorId, tx) ?? undefined;
+          }
           if (!productId) newProductName = suggestion.productName;
         }
 
@@ -152,7 +162,7 @@ export class ReceiptClassificationService {
         if (!productId) throw new BadRequestException('PRODUCT_SELECTION_REQUIRED');
         const product = await tx.product.findFirst({ where: { id: productId, isActive: true } });
         if (!product) throw new NotFoundException('PRODUCT_NOT_FOUND');
-        if (categoryId && product.categoryId !== categoryId) {
+        if (categoryId && (!product.categoryId || (!dto.suggestionId && product.categoryId !== categoryId))) {
           await this.products.assignCategory(productId, categoryId, actorId, tx);
           await this.inbox.closeOpenItems(tx, { type: 'UNKNOWN_CATEGORY', entityId: productId }, actorId, 'RESOLVED');
         }

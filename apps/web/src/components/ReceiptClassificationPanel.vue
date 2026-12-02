@@ -21,6 +21,11 @@ interface Suggestion {
   productVariantId?: string
   categoryId?: string
   categoryName?: string
+  categoryNameSk?: string
+  categoryNameEn?: string
+  parentCategoryName?: string
+  defaultUnit?: string
+  variant?: { name: string; sizeAmount: string; sizeUnit: string }
   confidence: number
 }
 interface SuggestionPreview {
@@ -260,7 +265,16 @@ async function editSuggestion(suggestion: Suggestion): Promise<void> {
       <div v-if="preview?.suggestion && !history" class="monet-notice monet-stack">
         <div role="status">
           <p>{{ t('classification.suggestion', { name: preview.suggestion.productName, confidence: Math.round(preview.suggestion.confidence * 100) }) }}</p>
-          <p v-if="preview.suggestion.categoryName">{{ t('classification.suggestedCategory', { category: preview.suggestion.categoryName }) }}</p>
+          <p v-if="preview.suggestion.variant">
+            {{ t('classification.suggestedVariant', { variant: preview.suggestion.variant.name }) }}
+          </p>
+          <p v-if="preview.suggestion.categoryName || preview.suggestion.categoryNameSk || preview.suggestion.categoryNameEn">
+            {{ t(preview.suggestion.categoryId ? 'classification.suggestedCategory' : 'classification.suggestedNewCategory', {
+              category: locale === 'sk'
+                ? (preview.suggestion.categoryNameSk ?? preview.suggestion.categoryName ?? preview.suggestion.categoryNameEn)
+                : (preview.suggestion.categoryNameEn ?? preview.suggestion.categoryName ?? preview.suggestion.categoryNameSk),
+            }) }}
+          </p>
         </div>
         <div class="monet-actions">
           <button type="button" class="monet-button" :disabled="busy || !preview.lines.some(line => line.id === itemId)"
