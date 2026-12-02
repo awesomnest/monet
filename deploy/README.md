@@ -128,7 +128,13 @@ In the [Tailscale Admin Console](https://login.tailscale.com/):
 
 ### 2. Configure the stack
 
-Paste [`monet.yaml`](../monet.yaml) into your OpenMediaVault Compose UI (or run `docker compose -f monet.yaml up -d`) with this `.env`:
+Generate an OMV environment file with random secrets using [`scripts/init-env.sh`](../scripts/init-env.sh) (for example, `--tag dev` before publishing a release, or default `stable` after):
+
+```bash
+./scripts/init-env.sh --omv --domain monet.your-tailnet.ts.net --tag dev --output omv.env
+```
+
+Or paste [`monet.yaml`](../monet.yaml) into your OpenMediaVault Compose UI (or run `docker compose -f monet.yaml up -d`) with this `.env`:
 
 ```dotenv
 # --- Domain & Tailscale ---
