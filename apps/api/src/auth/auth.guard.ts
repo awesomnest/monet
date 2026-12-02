@@ -6,17 +6,31 @@ import {
   SetMetadata,
   UnauthorizedException,
   ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { ApiOperation } from '@nestjs/swagger';
+import { ApiOperation, ApiSecurity } from '@nestjs/swagger';
 import type { Role } from '../generated/prisma/enums.js';
+import { AppConfig } from '../config/app-config.js';
 import type { AuthedRequest } from './current-user.js';
+import { FOOD_SERVICE_TOKEN_PREFIX, FoodServicePrincipalService } from './food-service-principal.service.js';
 
 export const IS_PUBLIC = 'isPublic';
 export const ROLES = 'roles';
 export const ALLOW_PASSWORD_CHANGE = 'allowPasswordChange';
 export const ALLOW_BOOTSTRAP = 'allowBootstrap';
+const FOOD_READ = 'foodRead';
+const FOOD_SERVICE_MANAGEMENT = 'foodServiceManagement';
+
+/** Requires a dedicated service credential authorized for food.read. */
+export const FoodRead = () => applyDecorators(
+  SetMetadata(FOOD_READ, true),
+  ApiSecurity('foodServiceBearer'),
+);
+
+/** Disables the user-authenticated management routes while the food service is off. */
+export const FoodServiceManagement = () => SetMetadata(FOOD_SERVICE_MANAGEMENT, true);
 
 /**
  * A user who still has a temporary password may only call endpoints marked with this
@@ -45,14 +59,33 @@ export class AuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     private readonly jwt: JwtService,
+    private readonly foodService: FoodServicePrincipalService,
+    private readonly config: AppConfig,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
-    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
+    const foodRead = this.reflector.getAllAndOverride<boolean>(FOOD_READ, targets);
+    const foodManagement = this.reflector.getAllAndOverride<boolean>(FOOD_SERVICE_MANAGEMENT, targets);
+    if ((foodRead || foodManagement) && !this.config.get('DALI_FOOD_SERVICE_ENABLED')) {
+      throw new NotFoundException();
+    }
 
     const req = context.switchToHttp().getRequest<AuthedRequest>();
-    const [scheme, token] = (req.headers.authorization ?? '').split(' ');
+    const authorization = req.headers.authorization ?? '';
+    const [foodScheme, foodToken, extra] = authorization.trim().split(/\s+/);
+    if (foodRead) {
+      if (foodScheme !== 'Bearer' || !foodToken || extra || !(await this.foodService.isAuthorized(foodToken))) {
+        throw new UnauthorizedException();
+      }
+      return true;
+    }
+
+    // A service credential never enters the user JWT path or the public-route bypass.
+    if (foodToken?.startsWith(FOOD_SERVICE_TOKEN_PREFIX)) throw new ForbiddenException();
+    if (this.reflector.getAllAndOverride<boolean>(IS_PUBLIC, targets)) return true;
+
+    const [scheme, token] = authorization.split(' ');
     if (scheme !== 'Bearer' || !token) throw new UnauthorizedException();
 
     let mustChangePassword = false;
@@ -79,6 +112,9 @@ export class AuthGuard implements CanActivate {
 
     const required = this.reflector.getAllAndOverride<Role[] | undefined>(ROLES, targets);
     if (required && !required.includes(req.user.role)) throw new ForbiddenException();
+    if (foodManagement && !(await this.foodService.isActiveAdministrator(req.user.id))) {
+      throw new ForbiddenException();
+    }
     return true;
   }
 }

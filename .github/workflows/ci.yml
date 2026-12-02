@@ -355,6 +355,11 @@ jobs:
               and .paths["/api/v1/events/upcoming"].get
               and .paths["/api/v1/shopping-lists"].get
               and .paths["/api/v1/leaflets/offers"].get
+              and .components.securitySchemes.foodServiceBearer.scheme == "bearer"
+              and (. as $document | all(["capabilities","catalogue","purchases","prices","offers"][];
+                $document.paths["/api/v1/service/food/" + .].get as $route
+                | $route.security == [{"foodServiceBearer":[]}]
+                  and $route.responses["200"].content["application/json"].schema.additionalProperties == false))
               and .paths["/api/v1/receipts/{id}/discounts/{discountItemId}/allocations"].put'
       - name: Unit tests & coverage (API)
         run: npm run test:coverage -w apps/api

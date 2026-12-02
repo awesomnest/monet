@@ -21,6 +21,7 @@ import { PriceAlertsModule } from './price-alerts/price-alerts.module.js';
 import { ShoppingModule } from './shopping/shopping.module.js';
 import { LeafletsModule } from './leaflets/leaflets.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { ServiceFoodModule } from './service-food/service-food.module.js';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { NotificationsModule } from './notifications/notifications.module.js';
     ShoppingModule,
     LeafletsModule,
     NotificationsModule,
+    ServiceFoodModule,
   ],
 })
 export class AppModule {}

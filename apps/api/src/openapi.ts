@@ -7,6 +7,7 @@ export function configureOpenApi(app: INestApplication): void {
     .setTitle('MONET API')
     .setVersion(APP_VERSION)
     .addBearerAuth()
+    .addBearerAuth({ type: 'http', scheme: 'bearer', bearerFormat: 'MONET food service token' }, 'foodServiceBearer')
     .addSecurityRequirements('bearer')
     .build();
   const document = () => SwaggerModule.createDocument(app, options);

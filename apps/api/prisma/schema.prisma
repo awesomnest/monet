@@ -350,9 +350,18 @@ model Category {
   budgets              CategoryBudget[]
   transactionTemplates TransactionTemplate[]
   priceAlertRules      PriceAlertRule[]
+  serviceFoodCategory  ServiceFoodCategory?
 
   @@index([parentId])
   @@map("categories")
+}
+
+/// A category explicitly approved for export through the food service.
+model ServiceFoodCategory {
+  categoryId String   @id @map("category_id") @db.Uuid
+  category   Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@map("service_food_categories")
 }
 
 /// Household or category spending limit in EUR for a calendar day, ISO week, month, or year.
@@ -619,6 +628,7 @@ model Receipt {
   @@index([status, createdAt])
   @@index([status, updatedAt])
   @@index([occurredOn])
+  @@index([merchantId])
   @@index([shoppingListId])
   @@map("receipts")
 }
@@ -828,6 +838,8 @@ model Product {
   shoppingListItems ShoppingListItem[]
   promotionalOffers PromotionalOffer[]
 
+  @@index([categoryId])
+  @@index([brandId])
   @@map("products")
 }
 
@@ -895,6 +907,7 @@ model ItemMapping {
   confirmedUser  User?           @relation(fields: [confirmedBy], references: [id])
 
   @@unique([merchantId, normalizedName])
+  @@index([productId])
   @@map("item_mappings")
 }
 
@@ -1063,6 +1076,7 @@ model PromotionalOffer {
   @@unique([merchantId, externalKey])
   @@index([validFrom, validTo])
   @@index([productId, validTo])
+  @@index([merchantId])
   @@map("promotional_offers")
 }
 
@@ -1151,4 +1165,49 @@ model ShoppingSession {
   @@index([listId, endedAt, expiresAt])
   @@index([userId, endedAt, expiresAt])
   @@map("shopping_sessions")
+}
+
+/// A read-only service identity with a separately revocable high-entropy bearer credential.
+model FoodServicePrincipal {
+  id        String    @id @db.Uuid
+  name      String    @db.VarChar(120)
+  scope     String    @db.VarChar(20)
+  verifier  String?   @db.Char(64)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  rotatedAt DateTime? @map("rotated_at") @db.Timestamptz(3)
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@map("food_service_principals")
+}
+
+/// The single database row that serializes publication of food feed events.
+model ServiceFoodFeedClock {
+  id         Boolean @id @default(true)
+  generation BigInt  @default(0)
+
+  @@map("service_food_feed_clock")
+}
+
+/// Source keys held until the source transaction's deferred feed flush.
+model ServiceFoodFeedDirty {
+  transactionId BigInt @map("transaction_id")
+  source        String
+  sourceId      String @map("source_id") @db.Uuid
+
+  @@id([transactionId, source, sourceId])
+  @@map("service_food_feed_dirty")
+}
+
+/// The payload is the food allowlist projection. Null marks a removal.
+model ServiceFoodFeedEvent {
+  position  BigInt   @id @default(autoincrement())
+  feed      String
+  entityId  String   @map("entity_id") @db.Uuid
+  version   Int
+  writtenAt DateTime @map("written_at") @db.Timestamptz(3)
+  payload   Json?
+
+  @@index([feed, position])
+  @@index([feed, entityId, position(sort: Desc)])
+  @@map("service_food_feed_events")
 }

@@ -26,6 +26,7 @@ const schema = z
     JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
     COOKIE_SECURE: bool.default(true),
     ALLOW_INSECURE_HTTP: bool.default(false),
+    DALI_FOOD_SERVICE_ENABLED: bool.default(false),
     // Compose supplies empty strings after the bootstrap credentials are removed.
     ADMIN_EMAIL: z.preprocess((value) => value === '' ? undefined : value, z.string().email().optional()),
     ADMIN_PASSWORD: z.preprocess((value) => value === '' ? undefined : value, z.string().min(12).optional()),
