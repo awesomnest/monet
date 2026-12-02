@@ -271,4 +271,130 @@ describe('AI provider response', () => {
       message: 'AI_PROVIDER_UNAVAILABLE', retryable: true,
     });
   });
+
+  it('normalizes sub-units and numeric sizeAmount, keeps product when only variant is unusable, and accepts null finish_reason', async () => {
+    const batchFetch = vi.fn().mockResolvedValue(Response.json({
+      choices: [{
+        finish_reason: null,
+        message: {
+          content: JSON.stringify([
+            {
+              index: 0,
+              classification: {
+                productName: 'Zavin makový',
+                categoryName: 'Pečivo',
+                defaultUnit: 'g',
+                variant: { name: '400 g', sizeAmount: 400, sizeUnit: 'G' },
+                confidence: 0.91,
+              },
+            },
+            {
+              index: 1,
+              classification: {
+                productName: 'Vajcia',
+                categoryName: null,
+                defaultUnit: 'ks',
+                variant: { name: '10 ks', sizeAmount: 10, sizeUnit: 'KS' },
+                confidence: 0.88,
+              },
+            },
+            {
+              index: 2,
+              classification: {
+                productName: 'Maslo',
+                categoryName: null,
+                defaultUnit: 'KG',
+                variant: { name: '250 g', sizeAmount: '250 g', sizeUnit: 'KG' },
+                confidence: 0.9,
+              },
+            },
+            {
+              index: 3,
+              classification: {
+                productName: 'Minerálka',
+                categoryName: null,
+                defaultUnit: 'ml',
+                variant: { name: '500 ml', sizeAmount: '500', sizeUnit: 'ml' },
+                confidence: 0.85,
+              },
+            },
+            {
+              index: 4,
+              classification: {
+                productName: 'Čaj',
+                categoryName: null,
+                defaultUnit: 'box',
+                variant: { name: '20 sáčkov', sizeAmount: '20', sizeUnit: 'BOX' },
+                confidence: 0.8,
+              },
+            },
+            {
+              index: 5,
+              classification: {
+                productName: 'Rejected',
+                categoryName: null,
+                defaultUnit: null,
+                variant: null,
+                confidence: 0.7,
+                unexpected: true,
+              },
+            },
+          ]),
+        },
+      }],
+    }));
+    vi.stubGlobal('fetch', batchFetch);
+
+    const results = await classifyProductsBatch(
+      geminiFallback,
+      [
+        { rawName: 'BS Zavin kv.mak.400g', merchantName: 'TESCO' },
+        { rawName: 'Vajc.p.chov.M-L 10ks', merchantName: 'TESCO' },
+        { rawName: 'TS Maslo 250 g', merchantName: 'TESCO' },
+        { rawName: 'Minerálka 500ml', merchantName: 'TESCO' },
+        { rawName: 'Čaj 20ks', merchantName: 'TESCO' },
+        { rawName: 'Invalid root', merchantName: 'TESCO' },
+      ],
+      new AbortController().signal,
+    );
+
+    expect(results).toEqual([
+      {
+        productName: 'Zavin makový',
+        categoryName: 'Pečivo',
+        defaultUnit: 'KG',
+        variant: { name: '400 g', sizeAmount: '0.4', sizeUnit: 'KG' },
+        confidence: 0.91,
+      },
+      {
+        productName: 'Vajcia',
+        categoryName: null,
+        defaultUnit: 'PIECE',
+        variant: { name: '10 ks', sizeAmount: '10', sizeUnit: 'PIECE' },
+        confidence: 0.88,
+      },
+      {
+        productName: 'Maslo',
+        categoryName: null,
+        defaultUnit: 'KG',
+        variant: { name: '250 g', sizeAmount: '0.25', sizeUnit: 'KG' },
+        confidence: 0.9,
+      },
+      {
+        productName: 'Minerálka',
+        categoryName: null,
+        defaultUnit: 'L',
+        variant: { name: '500 ml', sizeAmount: '0.5', sizeUnit: 'L' },
+        confidence: 0.85,
+      },
+      {
+        productName: 'Čaj',
+        categoryName: null,
+        defaultUnit: null,
+        variant: null,
+        confidence: 0.8,
+      },
+      null,
+    ]);
+  });
 });
