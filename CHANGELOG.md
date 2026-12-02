@@ -8,6 +8,7 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 
 ### Changed
 
+- Enabled side-by-side multi-instance deployments in `monet.yaml` by deriving the Compose project name, volume/network prefixes, and all service `container_name` values from `${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}` and passing `NODE_ENV` through to the `api` container (`${NODE_ENV:-production}`); existing single-instance installs can set `COMPOSE_PROJECT_NAME=monet` to keep reusing `monet_*` volumes.
 - Switched published GHCR container package names from `ghcr.io/awesomnest/monet-api` and `ghcr.io/awesomnest/monet-web` to `ghcr.io/awesomnest/monet-app-api` and `ghcr.io/awesomnest/monet-app-web` across CI, release image tagging, `monet.yaml`, and `deploy/README.md` so the public repository uses dedicated packages without sharing legacy private builds.
 
 ## [0.4.0] - 2026-12-01
