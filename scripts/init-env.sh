@@ -144,6 +144,7 @@ ADMIN_PASSWORD=${admin_pw}
 # OPENAI_API_KEY=
 # AZURE_OPENAI_API_KEY=
 # GEMINI_API_KEY=
+# GROQ_API_KEY=
 # LOCAL_AI_API_KEY=
 
 # --- Optional: Shared product catalogue sync & leaflets ---

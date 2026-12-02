@@ -40,7 +40,13 @@ const checkError = ref('')
 const options = computed(() =>
   AI_PROVIDERS.map((value) => ({ value, title: t(`settings.aiSettings.providers.${value}`) })),
 )
-const keys = { OPENAI: 'OPENAI_API_KEY', AZURE_OPENAI: 'AZURE_OPENAI_API_KEY', GEMINI: 'GEMINI_API_KEY', LOCAL: 'LOCAL_AI_API_KEY' } as const
+const keys = {
+  OPENAI: 'OPENAI_API_KEY',
+  AZURE_OPENAI: 'AZURE_OPENAI_API_KEY',
+  GEMINI: 'GEMINI_API_KEY',
+  GROQ: 'GROQ_API_KEY',
+  LOCAL: 'LOCAL_AI_API_KEY',
+} as const
 const keyName = computed(() => provider.value === 'OFF' ? '' : keys[provider.value])
 const needsEndpoint = computed(() => provider.value === 'AZURE_OPENAI' || provider.value === 'LOCAL')
 const keySource = computed(() => settings.value?.aiProvider === provider.value ? settings.value.aiApiKeySource : undefined)
@@ -51,6 +57,7 @@ const modelLabel = computed(() => t(provider.value === 'AZURE_OPENAI'
 const modelPlaceholder = computed(() => {
   if (provider.value === 'OPENAI') return 'gpt-4.1-mini'
   if (provider.value === 'GEMINI') return 'gemini-2.5-flash, gemini-2.5-flash-lite'
+  if (provider.value === 'GROQ') return 'llama-3.3-70b-versatile, llama-3.1-8b-instant'
   return undefined
 })
 const endpointPlaceholder = computed(() => provider.value === 'AZURE_OPENAI'

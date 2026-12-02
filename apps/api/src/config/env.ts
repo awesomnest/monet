@@ -49,6 +49,7 @@ const schema = z
     OPENAI_API_KEY: optionalApiKey,
     AZURE_OPENAI_API_KEY: optionalApiKey,
     GEMINI_API_KEY: optionalApiKey,
+    GROQ_API_KEY: optionalApiKey,
     LOCAL_AI_API_KEY: optionalApiKey,
     BACKUP_DIR: z.string().min(1).default('backups'),
     BACKUP_PASSPHRASE_FILE: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),

@@ -86,10 +86,15 @@ function categoryPromptSuffix(categories: AiCategoryPromptEntry[]): string {
   return ` Existing categories: ${list}.`;
 }
 
-function geminiReasoningEffort(connection: AiConnection, model: string): { reasoning_effort?: 'none' | 'low' } {
-  if (connection.provider !== 'GEMINI') return {};
-  if (/^gemini-2\.5-flash/i.test(model)) return { reasoning_effort: 'none' };
-  if (/^(?:gemini-2\.5-pro|gemini-3)/i.test(model)) return { reasoning_effort: 'low' };
+function providerReasoningEffort(connection: AiConnection, model: string): { reasoning_effort?: 'none' | 'low' } {
+  if (connection.provider === 'GEMINI') {
+    if (/^gemini-2\.5-flash/i.test(model)) return { reasoning_effort: 'none' };
+    if (/^(?:gemini-2\.5-pro|gemini-3)/i.test(model)) return { reasoning_effort: 'low' };
+  }
+  if (connection.provider === 'GROQ') {
+    if (/^qwen\/qwen3/i.test(model)) return { reasoning_effort: 'none' };
+    if (/^openai\/gpt-oss-/i.test(model)) return { reasoning_effort: 'low' };
+  }
   return {};
 }
 
@@ -176,7 +181,7 @@ async function requestSingleCompletion(
         ...(connection.provider === 'LOCAL' || connection.provider === 'GEMINI'
           ? { max_tokens: maxTokens }
           : { max_completion_tokens: maxTokens }),
-        ...geminiReasoningEffort(connection, model),
+        ...providerReasoningEffort(connection, model),
         messages,
       }),
     });

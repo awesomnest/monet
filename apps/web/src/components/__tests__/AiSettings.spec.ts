@@ -114,3 +114,47 @@ it('saves comma-separated models, batch size, disabled retry interval, displays 
     wrapper.unmount()
   }
 })
+
+it('supports selecting and saving Groq without requiring an endpoint', async () => {
+  api
+    .mockResolvedValueOnce({ aiProvider: 'OFF', updatedAt: null })
+    .mockResolvedValueOnce({
+      aiProvider: 'GROQ',
+      aiModel: 'llama-3.3-70b-versatile',
+      aiBatchSize: 100,
+      aiRetryIntervalMinutes: 60,
+      aiApiKeySource: 'saved',
+      aiReady: true,
+      updatedAt: 'rev-groq',
+    })
+
+  const wrapper = mount(AiSettings, {
+    global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] },
+  })
+
+  try {
+    await flushPromises()
+    const select = wrapper.get<HTMLSelectElement>('select')
+    expect(select.findAll('option').map((option) => option.element.value)).toContain('GROQ')
+    await select.setValue('GROQ')
+    await flushPromises()
+
+    expect(wrapper.find('input[type="url"]').exists()).toBe(false)
+    await wrapper.get<HTMLInputElement>('input[maxlength="500"]').setValue('llama-3.3-70b-versatile')
+    await wrapper.get<HTMLInputElement>('input[type="password"]').setValue('gsk_test_key')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(api).toHaveBeenLastCalledWith('PUT', '/settings', {
+      aiProvider: 'GROQ',
+      aiModel: 'llama-3.3-70b-versatile',
+      aiEndpoint: null,
+      aiBatchSize: 100,
+      aiRetryIntervalMinutes: 60,
+      aiApiKey: 'gsk_test_key',
+      updatedAt: null,
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})

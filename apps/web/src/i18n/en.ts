@@ -1407,7 +1407,7 @@ export default {
     aiSettings: {
       help: 'When enabled, Monet sends receipt item names, merchant names, and existing category names for unknown products, including open Inbox items. Review suggestions in the Inbox.',
       provider: 'Provider',
-      providers: { OFF: 'Off', OPENAI: 'OpenAI', AZURE_OPENAI: 'Azure OpenAI', GEMINI: 'Gemini', LOCAL: 'Local' },
+      providers: { OFF: 'Off', OPENAI: 'OpenAI', AZURE_OPENAI: 'Azure OpenAI', GEMINI: 'Gemini', GROQ: 'Groq', LOCAL: 'Local' },
       model: 'Model (or comma-separated fallback models)',
       modelHint: 'Separate up to 10 models with commas. If the first model fails or hits a rate limit, Monet moves to the next one.',
       deployment: 'Deployment name',

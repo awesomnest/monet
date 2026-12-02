@@ -320,7 +320,7 @@ export interface SystemSettings {
   version: string
 }
 
-export const AI_PROVIDERS = ['OFF', 'OPENAI', 'AZURE_OPENAI', 'GEMINI', 'LOCAL'] as const
+export const AI_PROVIDERS = ['OFF', 'OPENAI', 'AZURE_OPENAI', 'GEMINI', 'GROQ', 'LOCAL'] as const
 export type AiProvider = (typeof AI_PROVIDERS)[number]
 
 export interface AiSettings {

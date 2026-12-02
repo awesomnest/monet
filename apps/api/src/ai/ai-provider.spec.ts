@@ -19,6 +19,7 @@ const config = new AppConfig(new ConfigService<Env, true>({
   OPENAI_API_KEY: 'openai-test-key',
   AZURE_OPENAI_API_KEY: 'azure-test-key',
   GEMINI_API_KEY: 'gemini-test-key',
+  GROQ_API_KEY: 'groq-test-key',
   LOCAL_AI_API_KEY: 'local-test-key',
 }));
 const connectionFor = (settings: AiSettings) => aiConnection(settings, aiCredential(settings, config));
@@ -39,7 +40,13 @@ describe('AI provider connection', () => {
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
       headers: { Authorization: 'Bearer gemini-test-key' },
     });
+    expect(connectionFor({ aiProvider: 'GROQ', aiModel: 'llama-3.3-70b-versatile, llama-3.1-8b-instant' })).toEqual({
+      provider: 'GROQ', model: 'llama-3.3-70b-versatile', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      headers: { Authorization: 'Bearer groq-test-key' },
+    });
     expect(aiConnection({ aiProvider: 'GEMINI', aiModel: 'gemini-2.5-flash' }, {})).toBeNull();
+    expect(aiConnection({ aiProvider: 'GROQ', aiModel: 'llama-3.3-70b-versatile' }, {})).toBeNull();
     expect(connectionFor({ aiProvider: 'OFF', aiModel: 'ignored' })).toBeNull();
     expect(connectionFor({ aiProvider: 'OPENAI' })).toBeNull();
   });
@@ -485,5 +492,35 @@ describe('AI provider response', () => {
     calledModels.length = 0;
     await classifyProductsBatch(geminiFallback, items, new AbortController().signal, categories);
     expect(calledModels).toEqual(['gemini-2.5-flash-lite']);
+  });
+
+  it('uses max_completion_tokens for Groq and sets reasoning_effort only on supported Groq reasoning models', async () => {
+    const bodies: Array<{ model: string; max_completion_tokens?: number; max_tokens?: number; reasoning_effort?: string }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(init.body as string) as (typeof bodies)[number]);
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              productName: 'Mrkva', categoryName: 'Zelenina', defaultUnit: 'KG', variant: null, confidence: 0.9,
+            }),
+          },
+        }],
+      });
+    }));
+
+    const groqLlama = connectionFor({ aiProvider: 'GROQ', aiModel: 'llama-3.3-70b-versatile' })!;
+    const groqQwen = connectionFor({ aiProvider: 'GROQ', aiModel: 'qwen/qwen3-32b' })!;
+    const groqGptOss = connectionFor({ aiProvider: 'GROQ', aiModel: 'openai/gpt-oss-120b' })!;
+
+    await classifyProduct(groqLlama, input, new AbortController().signal);
+    await classifyProduct(groqQwen, input, new AbortController().signal);
+    await classifyProduct(groqGptOss, input, new AbortController().signal);
+
+    expect(bodies[0]).toMatchObject({ model: 'llama-3.3-70b-versatile', max_completion_tokens: 1024 });
+    expect(bodies[0]!.reasoning_effort).toBeUndefined();
+    expect(bodies[0]!.max_tokens).toBeUndefined();
+    expect(bodies[1]).toMatchObject({ model: 'qwen/qwen3-32b', reasoning_effort: 'none' });
+    expect(bodies[2]).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low' });
   });
 });

@@ -14,6 +14,7 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 
 ### Added
 
+- Optional Groq AI provider (`GROQ` / `GROQ_API_KEY`, OpenAI-compatible `https://api.groq.com/openai/v1/chat/completions`) in Settings → AI, API configuration/Compose templates, and documentation, with `reasoning_effort` tuning for Groq reasoning models (`qwen3` / `gpt-oss`).
 - Auto-create and link bilingual AI-suggested categories (`categoryNameSk` / `categoryNameEn` + optional `parentCategoryName` within the 3-level limit) via `CategoriesService.findOrCreateFromAi` when approving suggestions in Inbox, bulk **Accept by confidence**, or receipt item classification; pass existing household categories in AI prompts so AI reuses existing categories first; and display suggested variants and new-category creation status in `ReceiptClassificationPanel.vue`.
 
 ### Changed
