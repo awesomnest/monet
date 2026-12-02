@@ -4,6 +4,8 @@ This file records changes to MONET. Its format follows [Keep a Changelog 1.1.0](
 
 ## [Unreleased]
 
+- Document the proposed scoped read-only food service contract for DALI; no service endpoint is enabled.
+
 Builds from `main` use version `0.4.0` with the full commit SHA as build metadata.
 
 ### Changed
