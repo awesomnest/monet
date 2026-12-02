@@ -439,7 +439,9 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
       throw new UnrecoverableError('JOB_FAILED');
     } catch (error) {
       if (error instanceof UnrecoverableError || error instanceof DelayedError) throw error;
-      if (error instanceof AiProviderError && !error.retryable) throw new UnrecoverableError(error.message);
+      if (error instanceof AiProviderError && (!error.retryable || error.rateLimited)) {
+        throw new UnrecoverableError(error.message);
+      }
       if (error instanceof Error && SAFE_FAILURES.has(error.message)) throw error;
       throw new Error('JOB_FAILED');
     }

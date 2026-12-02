@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, forwardRef, HttpException, Inje
 import { aiConnection, aiCredential, AI_SETTINGS_KEY, readAiSettings } from '../ai/ai-settings.js';
 import { suggestionSchema, type ProductSuggestion } from '../ai/product-suggestion.js';
 import { AuditService } from '../audit/audit.service.js';
+import { CategoriesService } from '../categories/categories.service.js';
 import { AppConfig } from '../config/app-config.js';
 import { type InboxItem, type InboxItemType, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.module.js';
@@ -32,6 +33,7 @@ export class InboxService {
     private readonly prisma: PrismaService,
     private readonly access: AccountAccessService,
     private readonly audit: AuditService,
+    private readonly categories: CategoriesService,
     private readonly products: ProductsService,
     private readonly variants: ProductVariantsService,
     @Inject(forwardRef(() => ReceiptsService))
@@ -294,6 +296,10 @@ export class InboxService {
 
     const results = [];
     for (const { id, ...decision } of decisions) {
+      if (dto.minimumConfidence != null) {
+        const current = await this.prisma.inboxItem.findUnique({ where: { id }, select: { status: true } });
+        if (current?.status === 'RESOLVED') continue;
+      }
       try {
         const item = await this.resolve(id, decision, actorId, dto.minimumConfidence ?? undefined);
         results.push({ id, success: true, item });
@@ -404,9 +410,34 @@ export class InboxService {
     if (source === 'AI') {
       const suggestion = suggestionSchema.safeParse(item.payload);
       if (!suggestion.success) throw new BadRequestException('INVALID_AI_SUGGESTION');
-      const { productName, categoryId, defaultUnit, variant } = suggestion.data;
+      const {
+        productName,
+        categoryId,
+        categoryName,
+        categoryNameSk,
+        categoryNameEn,
+        parentCategoryName,
+        defaultUnit,
+        variant,
+      } = suggestion.data;
       ({ productId, productVariantId } = suggestion.data);
-      if (!productId && productName) newProduct = { name: productName, categoryId, defaultUnit };
+      let resolvedCategoryId = categoryId;
+      if (!resolvedCategoryId && (categoryNameSk || categoryNameEn || categoryName)) {
+        resolvedCategoryId = await this.categories.findOrCreateFromAi({
+          name: categoryName,
+          nameSk: categoryNameSk,
+          nameEn: categoryNameEn,
+          parentName: parentCategoryName,
+        }, actorId, tx) ?? undefined;
+      }
+      if (!productId && productName) newProduct = { name: productName, categoryId: resolvedCategoryId, defaultUnit };
+      if (productId && resolvedCategoryId) {
+        const existingProduct = await tx.product.findUnique({ where: { id: productId }, select: { categoryId: true } });
+        if (existingProduct && !existingProduct.categoryId) {
+          await this.products.assignCategory(productId, resolvedCategoryId, actorId, tx);
+          await this.closeOpenItems(tx, { type: 'UNKNOWN_CATEGORY', entityId: productId }, actorId, 'RESOLVED');
+        }
+      }
       newVariant = variant;
     }
     if (Boolean(productId) === Boolean(newProduct) || (productVariantId && newVariant)) {

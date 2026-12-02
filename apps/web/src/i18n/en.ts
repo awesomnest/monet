@@ -246,6 +246,8 @@ export default {
     approve: "Approve suggestion",
     editSuggestion: "Edit suggestion",
     suggestedCategory: "Suggested category {category}",
+    suggestedNewCategory: "Suggested new category {category} (created on approval)",
+    suggestedVariant: "Suggested variant: {variant}",
     reject: "Reject suggestion",
   },
   balance: {
@@ -1403,7 +1405,7 @@ export default {
     serviceStatus: 'Service readiness',
     refresh: 'Refresh',
     aiSettings: {
-      help: 'When enabled, Monet sends the receipt item and merchant names for unknown products, including open Inbox items. Review suggestions in the Inbox.',
+      help: 'When enabled, Monet sends receipt item names, merchant names, and existing category names for unknown products, including open Inbox items. Review suggestions in the Inbox.',
       provider: 'Provider',
       providers: { OFF: 'Off', OPENAI: 'OpenAI', AZURE_OPENAI: 'Azure OpenAI', GEMINI: 'Gemini', LOCAL: 'Local' },
       model: 'Model (or comma-separated fallback models)',

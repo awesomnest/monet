@@ -156,6 +156,72 @@ export class CategoriesService {
     if (!rows.length) throw new NotFoundException();
   }
 
+  async findOrCreateFromAi(
+    {
+      name,
+      nameSk,
+      nameEn,
+      parentName,
+    }: { name?: string; nameSk?: string; nameEn?: string; parentName?: string },
+    actorId: string,
+    tx: Prisma.TransactionClient,
+  ): Promise<string | null> {
+    const sk = (nameSk || name || nameEn || '').trim().slice(0, 100);
+    const en = (nameEn || name || nameSk || '').trim().slice(0, 100);
+    if (!sk || !en) return null;
+
+    await this.lockTree(tx);
+    const rows = await tx.category.findMany({
+      where: { deletedAt: null },
+      select: { id: true, nameSk: true, nameEn: true, parentId: true },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
+    });
+
+    const candidates = new Set(
+      [name, sk, en].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim().toLowerCase()),
+    );
+    const existing = rows.filter(
+      (row) => candidates.has(row.nameSk.toLowerCase()) || candidates.has(row.nameEn.toLowerCase()),
+    );
+    if (existing.length > 0) return existing[0]!.id;
+
+    let parentId: string | null = null;
+    const trimmedParent = parentName?.trim().toLowerCase();
+    if (trimmedParent) {
+      const parentMatches = rows.filter(
+        (row) => row.nameSk.toLowerCase() === trimmedParent || row.nameEn.toLowerCase() === trimmedParent,
+      );
+      if (parentMatches.length === 1) {
+        const byId = new Map(rows.map((row) => [row.id, row.parentId]));
+        let depth = 0;
+        let current: string | null = parentMatches[0]!.id;
+        const seen = new Set<string>();
+        while (current !== null && !seen.has(current)) {
+          seen.add(current);
+          depth++;
+          current = byId.get(current) ?? null;
+        }
+        if (depth > 0 && depth < MAX_DEPTH) parentId = parentMatches[0]!.id;
+      }
+    }
+
+    const row = await tx.category.create({
+      data: { parentId, nameSk: sk, nameEn: en },
+    });
+    const after = categoryView(row);
+    await this.audit.record(
+      {
+        actorId,
+        entityType: 'category',
+        entityId: row.id,
+        action: 'category.create',
+        after,
+      },
+      tx,
+    );
+    return row.id;
+  }
+
   private async lockTree(tx: Prisma.TransactionClient): Promise<void> {
     // Serialise hierarchy writes, including moves of different rows that could form a cycle together.
     await tx.$executeRaw`LOCK TABLE categories IN SHARE ROW EXCLUSIVE MODE`;
