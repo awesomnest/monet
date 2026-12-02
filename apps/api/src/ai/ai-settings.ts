@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { AppConfig } from '../config/app-config.js';
 import type { Prisma, Setting } from '../generated/prisma/client.js';
 
-export const AI_PROVIDERS = ['OFF', 'OPENAI', 'AZURE_OPENAI', 'GEMINI', 'LOCAL'] as const;
+export const AI_PROVIDERS = ['OFF', 'OPENAI', 'AZURE_OPENAI', 'GEMINI', 'GROQ', 'LOCAL'] as const;
 export const AI_SETTINGS_KEY = 'aiProvider';
 export const AI_MODEL_MAX_LENGTH = 500;
 export const AI_MAX_MODELS = 10;
@@ -55,7 +55,11 @@ const settingsSchema = z.strictObject({
 export type AiSettings = z.infer<typeof settingsSchema>;
 
 const apiKeyEnvironment = {
-  OPENAI: 'OPENAI_API_KEY', AZURE_OPENAI: 'AZURE_OPENAI_API_KEY', GEMINI: 'GEMINI_API_KEY', LOCAL: 'LOCAL_AI_API_KEY',
+  OPENAI: 'OPENAI_API_KEY',
+  AZURE_OPENAI: 'AZURE_OPENAI_API_KEY',
+  GEMINI: 'GEMINI_API_KEY',
+  GROQ: 'GROQ_API_KEY',
+  LOCAL: 'LOCAL_AI_API_KEY',
 } as const;
 
 export function aiEndpoint(provider: AiProvider, value: string): string | undefined {
@@ -156,6 +160,11 @@ export function aiConnection(settings: AiSettings, { source, key }: AiCredential
   if (provider === 'GEMINI') {
     return key
       ? { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model, models, provider, headers: { Authorization: `Bearer ${key}` } }
+      : null;
+  }
+  if (provider === 'GROQ') {
+    return key
+      ? { url: 'https://api.groq.com/openai/v1/chat/completions', model, models, provider, headers: { Authorization: `Bearer ${key}` } }
       : null;
   }
   if (!endpoint) return null;

@@ -26,7 +26,7 @@ MONET combines everyday household accounting with line-item receipt tracking so 
 - **Investments, Loans & Net Worth** — Track investment contributions and offline market valuations, loan terms and atomic principal/interest split repayments, and historical EUR Net Worth trends.
 - **Analytics, Inflation & Predictions** — Personal Inflation Index (expenditure-weighted Laspeyres basket), per-product/category Price Alerts, deterministic offline Spending Predictions, cross-shop basket comparisons, savings rate & runway, and volume-vs-price decomposition.
 - **Privacy-First Notifications & At-the-Shop Sessions** — Opt-in Web Push (auto-generated encrypted VAPID keys, strict browser push-endpoint allowlist, lock-screen-safe Privacy mode, quiet hours), in-app feed, and zero-permission "At the shop" sessions without geolocation tracking.
-- **Optional AI Suggestions** — Disabled by default. Supports OpenAI, Azure OpenAI, Gemini, and local OpenAI-compatible HTTPS endpoints with encrypted key storage, up to 10-model automatic fallback, configurable batch sizes, and periodic/manual Inbox re-checks.
+- **Optional AI Suggestions** — Disabled by default. Supports OpenAI, Azure OpenAI, Gemini, Groq, and local OpenAI-compatible HTTPS endpoints with encrypted key storage, up to 10-model automatic fallback, configurable batch sizes, and periodic/manual Inbox re-checks.
 - **Security & Operations** — Argon2id passwords, rotating `HttpOnly` / `SameSite=Strict` refresh tokens with family reuse revocation, server-side RBAC (`ADMIN`, `ADULT`, `CHILD`), append-only PostgreSQL audit logs, restricted runtime DB role, non-root containers, and AES-256-GCM encrypted daily/manual backups with optional rclone cloud sync. [Security policy](SECURITY.md)
 
 ---
@@ -100,9 +100,10 @@ MONET starts with AI set to **Off**. Under **Settings → AI**, an administrator
 | OpenAI | Chat Completions model name(s), comma-separated for fallback | Required |
 | Azure OpenAI | Deployment name(s) and HTTPS resource URL (e.g. `https://your-resource.openai.azure.com`) | Required |
 | Gemini | Model name(s), comma-separated for fallback (e.g. `gemini-2.5-flash, gemini-2.5-flash-lite`) | Required |
+| Groq | Model name(s), comma-separated for fallback (e.g. `llama-3.3-70b-versatile, llama-3.1-8b-instant`) | Required |
 | Local | Model name(s) and HTTPS OpenAI-compatible base URL (e.g. `https://your-server.example/v1`) | Optional |
 
-- UI-saved keys are encrypted at rest with AES-256-GCM (derived from `JWT_SECRET`). Environment fallbacks (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `GEMINI_API_KEY`, `LOCAL_AI_API_KEY`) are used when no key is saved in the UI. Re-enter UI-saved keys after rotating `JWT_SECRET`.
+- UI-saved keys are encrypted at rest with AES-256-GCM (derived from `JWT_SECRET`). Environment fallbacks (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LOCAL_AI_API_KEY`) are used when no key is saved in the UI. Re-enter UI-saved keys after rotating `JWT_SECRET`.
 - List up to 10 comma-separated models in priority order for automatic fallback; **Test connection** checks every listed model.
 - Configure **Items per AI call** (`1`–`100`, default `100`) and **Periodic Inbox re-check** (`5`–`1440` minutes, default `60`, or `0` to disable). Use **Check Inbox now** in Settings or **Check Inbox with AI** in Inbox to trigger immediate retries.
 - Only receipt item names, merchant names, and existing household category names are sent (no prices, amounts, or account details). Approving a suggestion for an unmapped category automatically creates and links the bilingual (`nameSk` / `nameEn`) category. Rejected suggestions stay suppressed and leave the line open for manual mapping.

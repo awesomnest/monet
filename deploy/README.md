@@ -57,7 +57,7 @@ ADMIN_PASSWORD=replace-with-a-12-char-bootstrap-password
 
 - Set `WEB_ORIGIN` to the exact browser origin (including scheme and non-standard port if any). With an HTTPS browser origin, keep `COOKIE_SECURE=true` even when the internal hop from your reverse proxy to MONET is HTTP.
 - Plain HTTP access (test data only) requires both `COOKIE_SECURE=false` and `ALLOW_INSECURE_HTTP=true` in `api.env`.
-- Optional AI environment keys (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `GEMINI_API_KEY`, `LOCAL_AI_API_KEY`) and `EKASA_DAILY_CAP` (default `200`) also live in `api.env`.
+- Optional AI environment keys (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LOCAL_AI_API_KEY`) and `EKASA_DAILY_CAP` (default `200`) also live in `api.env`.
 
 ---
 
