@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import { Inbox, RefreshCw } from '@lucide/vue'
@@ -17,14 +17,17 @@ import {
   type InboxPage,
   type InboxType,
 } from '@/api/types'
+import AiCheckStatusPanel from '@/components/AiCheckStatusPanel.vue'
 import ReceiptClassificationPanel from '@/components/ReceiptClassificationPanel.vue'
 import InboxDecisionDialog from '@/components/inbox/InboxDecision.vue'
+import { useAiCheckSocket } from '@/composables/useAiCheckSocket'
 import { inboxChanged } from '@/utils/inboxUpdates'
 import { errorText } from '@/utils/errors'
 import { formatMoney } from '@/utils/money'
 
 const { t, te, locale } = useI18n()
 const route = useRoute()
+const aiSocket = useAiCheckSocket()
 const batchId = computed(() => (typeof route.query.batch === 'string' ? route.query.batch : null))
 const focusedReceipt = computed(() => typeof route.query.receipt === 'string' ? route.query.receipt : null)
 const focusedType = computed(() => INBOX_TYPES.find((type) => type === route.query.type) ?? null)
@@ -42,12 +45,22 @@ const bulk = ref<InboxBulkResult[] | null>(null)
 const labels = ref<Record<string, string>>({})
 const confidenceDialog = ref(false)
 const minimumConfidence = ref('90')
+const dismissedRunId = ref<string | null>(null)
 const pageSize = 20
 let lastRequest = 0
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
 
 const items = computed(() => data.value?.items ?? [])
 const counts = computed(() => data.value?.counts ?? {})
 const total = computed(() => Object.values(counts.value).reduce((sum, count) => sum + count, 0))
+const showLiveStatus = computed(() =>
+  Boolean(
+    aiSocket.snapshot.value &&
+      aiSocket.snapshot.value.status !== 'IDLE' &&
+      aiSocket.snapshot.value.counts.total > 0 &&
+      aiSocket.snapshot.value.runId !== dismissedRunId.value,
+  ),
+)
 const groups = computed(() =>
   INBOX_TYPES.flatMap((type) => {
     const members = items.value.filter((item) => item.type === type)
@@ -83,10 +96,12 @@ const threshold = computed(() => {
   return input && Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent / 100 : null
 })
 
-async function load(page = 1): Promise<void> {
+async function load(page = 1, silent = false): Promise<void> {
   const request = ++lastRequest
-  loading.value = true
-  listError.value = ''
+  if (!silent) {
+    loading.value = true
+    listError.value = ''
+  }
   const query = new URLSearchParams({
     page: String(page),
     pageSize: String(pageSize),
@@ -99,20 +114,29 @@ async function load(page = 1): Promise<void> {
     const result = await api<InboxPage>('GET', `/inbox?${query}`)
     if (request !== lastRequest) return
     if (page > 1 && page > result.totalPages) {
-      await load(Math.max(1, result.totalPages))
+      await load(Math.max(1, result.totalPages), silent)
       return
     }
     data.value = result
+    if (result.aiReady) aiSocket.connect()
     const visible = new Set(result.items.map(({ id }) => id))
     selected.value = selected.value.filter((id) => visible.has(id))
     prepared.value = Object.fromEntries(
       Object.entries(prepared.value).filter(([id]) => visible.has(id)),
     )
   } catch (error) {
-    if (request === lastRequest) listError.value = errorText(error, t)
+    if (!silent && request === lastRequest) listError.value = errorText(error, t)
   } finally {
-    if (request === lastRequest) loading.value = false
+    if (!silent && request === lastRequest) loading.value = false
   }
+}
+
+function scheduleRealtimeReload(immediate = false): void {
+  clearTimeout(reloadTimer)
+  reloadTimer = setTimeout(() => {
+    reloadTimer = undefined
+    void load(data.value?.page ?? 1, true)
+  }, immediate ? 0 : 400)
 }
 
 function filterBy(type: InboxType | null): void {
@@ -237,6 +261,8 @@ async function checkInboxWithAi(): Promise<void> {
   actionError.value = ''
   actionStatus.value = ''
   bulk.value = null
+  dismissedRunId.value = null
+  aiSocket.connect()
   try {
     const result = await api<AiInboxCheckResult>('POST', '/inbox/ai-check')
     actionStatus.value = result.queued > 0
@@ -248,6 +274,21 @@ async function checkInboxWithAi(): Promise<void> {
     busy.value = false
   }
 }
+
+watch(aiSocket.snapshot, (next, previous) => {
+  if (!next) return
+  if (next.runId && next.runId !== previous?.runId) dismissedRunId.value = null
+  const terminal = ['COMPLETED', 'COMPLETED_WITH_ERRORS', 'FAILED']
+  const becameTerminal = Boolean(
+    previous &&
+      !terminal.includes(previous.status) &&
+      terminal.includes(next.status),
+  )
+  if (next.counts.suggested > (previous?.counts.suggested ?? 0) || becameTerminal) {
+    inboxChanged()
+    scheduleRealtimeReload(becameTerminal)
+  }
+})
 
 watch(
   [batchId, focusedReceipt, focusedType],
@@ -261,6 +302,10 @@ watch(
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  clearTimeout(reloadTimer)
+})
 </script>
 
 <template>
@@ -284,6 +329,12 @@ watch(
     <p v-if="listError" class="monet-notice monet-notice--error" role="alert">{{ listError }}</p>
     <p v-if="actionError && !active && !confidenceDialog" class="monet-notice monet-notice--error" role="alert">{{ actionError }}</p>
     <p v-if="actionStatus" class="monet-notice monet-notice--success" role="status">{{ actionStatus }}</p>
+    <AiCheckStatusPanel
+      v-if="showLiveStatus"
+      :snapshot="aiSocket.snapshot.value!"
+      :connection-state="aiSocket.connectionState.value"
+      @dismiss="dismissedRunId = aiSocket.snapshot.value?.runId ?? null"
+    />
     <div v-if="bulk !== null" class="monet-notice monet-stack" :class="{ 'monet-notice--warning': bulk.some(entry => !entry.success) }" role="status">
       <p v-if="!bulk.length">{{ t('inbox.noMatchingSuggestions') }}</p>
       <template v-else>

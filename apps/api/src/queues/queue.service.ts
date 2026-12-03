@@ -3,6 +3,7 @@ import { ConflictException, Injectable, Logger, Optional, ServiceUnavailableExce
 import { DelayedError, type JobsOptions, type Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import { AI_FAILURES, AiProviderError } from '../ai/ai-provider.js';
+import { AiCheckRealtimeService } from '../ai/ai-check-realtime.service.js';
 import { AiSuggestionsService } from '../ai/ai-suggestions.service.js';
 import { backupId } from '../backup/backup-files.js';
 import { BackupsService } from '../backup/backups.service.js';
@@ -92,6 +93,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly backups: BackupsService,
     private readonly ai: AiSuggestionsService,
     @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly realtime?: AiCheckRealtimeService,
   ) {
     const url = config.get('REDIS_URL');
     const schema = config.get('DATABASE_SCHEMA');
@@ -180,7 +182,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
-  async dispatchAiSuggestions(waitForInFlight = false): Promise<void> {
+  async dispatchAiSuggestions(waitForInFlight = false, trigger: 'MANUAL' | 'AUTO' = 'AUTO'): Promise<void> {
     if (this.dispatchAiInFlight) {
       if (!waitForInFlight) return;
       await this.dispatchAiInFlight;
@@ -191,6 +193,10 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
         const pending = await this.ai.pending();
         if (!pending?.batches.length) return;
         const { batches, revision } = pending;
+        this.realtime?.recordQueued(
+          trigger,
+          batches.flatMap(({ items }) => items),
+        );
         const queue = this.queues.get('ai')!;
         const revisionTime = Date.parse(revision);
         const jobs = batches.map(({ ids, fingerprint }) => ({
@@ -217,7 +223,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  async triggerAiInboxCheck(): Promise<{ queued: number }> {
+  async triggerAiInboxCheck(): Promise<{ queued: number; runId: string | null }> {
     if (!(await this.ai.isReady())) {
       throw new ConflictException({ error: 'AI_NOT_CONFIGURED', message: 'AI suggestions are not configured' });
     }
@@ -225,8 +231,12 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
       throw new ServiceUnavailableException({ error: 'SERVICE_UNAVAILABLE', message: 'Queues unavailable' });
     }
     const queued = await this.ai.resetPendingForManualCheck();
-    if (queued > 0) await this.dispatchAiSuggestions(true);
-    return { queued };
+    if (queued > 0) {
+      await this.dispatchAiSuggestions(true, 'MANUAL');
+    } else {
+      this.realtime?.recordEmptyManualCheck();
+    }
+    return { queued, runId: this.realtime?.currentRunId() ?? null };
   }
 
   private async initialize(): Promise<void> {
@@ -438,6 +448,11 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
       }
       throw new UnrecoverableError('JOB_FAILED');
     } catch (error) {
+      if (name === 'ai') {
+        const ids = job.data.inboxItemIds ?? (job.data.inboxItemId ? [job.data.inboxItemId] : []);
+        const retry = job.attemptsMade + 1 < (job.opts.attempts ?? 1);
+        this.realtime?.markRemainingFailedIfActive(ids, error, retry);
+      }
       if (error instanceof UnrecoverableError || error instanceof DelayedError) throw error;
       if (error instanceof AiProviderError && (!error.retryable || error.rateLimited)) {
         throw new UnrecoverableError(error.message);

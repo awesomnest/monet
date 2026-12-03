@@ -347,6 +347,62 @@ export interface AiConnectionTestResult {
 
 export interface AiInboxCheckResult {
   queued: number
+  runId?: string | null
+}
+
+export type AiCheckRunStatus =
+  | 'IDLE'
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'RETRYING'
+  | 'COMPLETED'
+  | 'COMPLETED_WITH_ERRORS'
+  | 'FAILED'
+
+export type AiCheckItemState =
+  | 'QUEUED'
+  | 'PROCESSING'
+  | 'SUGGESTED'
+  | 'UNMATCHED'
+  | 'RETRYING'
+  | 'REJECTED'
+  | 'FAILED'
+
+export interface AiCheckCounts {
+  total: number
+  queued: number
+  processing: number
+  suggested: number
+  unmatched: number
+  retrying: number
+  rejected: number
+  failed: number
+}
+
+export interface AiCheckItemUpdate {
+  inboxItemId: string
+  receiptId: string
+  rawName: string
+  merchantName: string | null
+  state: AiCheckItemState
+  source?: 'LOCAL' | 'AI'
+  productName?: string
+  confidence?: number
+  error?: string
+  rateLimited?: boolean
+  updatedAt: string
+}
+
+export interface AiCheckSnapshot {
+  runId: string | null
+  status: AiCheckRunStatus
+  trigger: 'MANUAL' | 'AUTO' | null
+  startedAt: string | null
+  updatedAt: string | null
+  finishedAt: string | null
+  counts: AiCheckCounts
+  lastError: { code: string; rateLimited?: boolean } | null
+  recentItems: AiCheckItemUpdate[]
 }
 
 export interface PriceWarningSettings {

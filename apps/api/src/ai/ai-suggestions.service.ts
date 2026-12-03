@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { AppConfig } from '../config/app-config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { InboxService } from '../inbox/inbox.service.js';
@@ -7,6 +7,7 @@ import { PrismaService } from '../prisma/prisma.module.js';
 import { normalizeName } from '../products/item-mappings.service.js';
 import { ReceiptsService } from '../receipts/receipts.service.js';
 import { sizeFromName } from '../receipts/units.js';
+import { AiCheckRealtimeService, type AiCheckItemSeed } from './ai-check-realtime.service.js';
 import { type AiCategoryPromptEntry, AiProviderError, classifyProductsBatch } from './ai-provider.js';
 import {
   aiBatchSize,
@@ -27,9 +28,33 @@ type ClassificationInput = {
   merchantId: string | null;
   merchantName: string | null;
   receiptId: string;
+  accountId: string | null;
 };
-type PendingRow = { id: string; rawName: string; merchantName: string | null; retryToken: string | null };
-export type PendingAiBatch = { ids: string[]; fingerprint: string };
+type PendingRow = {
+  id: string;
+  receiptId: string;
+  accountId: string | null;
+  rawName: string;
+  merchantName: string | null;
+  retryToken: string | null;
+};
+export type PendingAiBatch = { ids: string[]; fingerprint: string; items: AiCheckItemSeed[] };
+
+function toSeed(input: {
+  id: string;
+  receiptId: string;
+  accountId: string | null;
+  rawName: string;
+  merchantName: string | null;
+}): AiCheckItemSeed {
+  return {
+    id: input.id,
+    receiptId: input.receiptId,
+    accountId: input.accountId,
+    rawName: input.rawName,
+    merchantName: input.merchantName,
+  };
+}
 
 // PostgreSQL holds pending work. Transient provider failures can be retried after aiRetryAfter;
 // completed null classifications and non-retryable rejections wait for a settings change or manual check.
@@ -61,6 +86,7 @@ export class AiSuggestionsService {
     private readonly prisma: PrismaService,
     private readonly inbox: InboxService,
     private readonly receipts: ReceiptsService,
+    @Optional() private readonly realtime?: AiCheckRealtimeService,
   ) {}
 
   async isReady(): Promise<boolean> {
@@ -73,7 +99,8 @@ export class AiSuggestionsService {
     const now = new Date();
     const rowLimit = Math.max(500, active.batchSize * 5);
     const rows = await this.prisma.$queryRaw<PendingRow[]>`
-      SELECT item.id, line.raw_name AS "rawName", merchant.name AS "merchantName",
+      SELECT item.id, receipt.id AS "receiptId", receipt.account_id AS "accountId",
+        line.raw_name AS "rawName", merchant.name AS "merchantName",
         item.payload->>'aiRetryAfter' AS "retryToken"
       ${pendingItems(active.revision, now)}
       ORDER BY receipt.id, item.id
@@ -96,7 +123,7 @@ export class AiSuggestionsService {
         .map((row) => `${row.id}:${row.retryToken ?? 'initial'}`)
         .join(',');
       const fingerprint = createHash('sha256').update(tokenSeed).digest('hex').slice(0, 16);
-      batches.push({ ids, fingerprint });
+      batches.push({ ids, fingerprint, items: chunkRows.map(toSeed) });
     }
     return { revision: active.revision, batches };
   }
@@ -129,9 +156,20 @@ export class AiSuggestionsService {
   async processBatch(ids: string[], revision: string, signal: AbortSignal, retry: boolean) {
     if (!ids.length) return;
     const active = await this.activeProvider();
-    if (active?.revision !== revision) return;
+    if (active?.revision !== revision) {
+      this.realtime?.markSkipped(ids);
+      return;
+    }
     const loaded = await this.inputs(ids, revision, new Date(), this.prisma);
-    if (!loaded.length) return;
+    if (!loaded.length) {
+      this.realtime?.markSkipped(ids);
+      return;
+    }
+    if (loaded.length < ids.length) {
+      const loadedSet = new Set(loaded.map((item) => item.id));
+      this.realtime?.markSkipped(ids.filter((id) => !loadedSet.has(id)));
+    }
+    this.realtime?.markProcessing(loaded.map(toSeed));
 
     const groups = new Map<string, ClassificationInput[]>();
     for (const item of loaded) {
@@ -153,7 +191,15 @@ export class AiSuggestionsService {
         const local = localHits.get(key);
         if (local) {
           for (const item of group) {
-            await this.completeSuggestion(item.id, revision, item, local, null);
+            const outcome = await this.completeSuggestion(item.id, revision, item, local.suggestion, null);
+            if (!outcome.recorded) {
+              this.realtime?.markSkipped([item.id]);
+            } else {
+              this.realtime?.markSuggested(toSeed(item), 'LOCAL', {
+                productName: local.productName ?? item.rawName,
+                confidence: local.suggestion.confidence,
+              });
+            }
           }
         } else {
           needsAi.push({ group });
@@ -171,23 +217,34 @@ export class AiSuggestionsService {
         classifications = await classifyProductsBatch(active.connection, uniqueInputs, signal, promptCategories);
         if (signal.aborted) throw new AiProviderError('AI_TIMEOUT');
       } catch (error) {
+        const remainingGroups = [...needsAi.map(({ group }) => group), ...grouped.slice(offset + active.batchSize)];
         if (error instanceof AiProviderError && (!retry || !error.retryable || error.rateLimited)) {
           const retryAfter = error.retryable && active.retryIntervalMinutes > 0
             ? new Date(Date.now() + active.retryIntervalMinutes * 60_000).toISOString()
             : null;
-          const remainingGroups = [...needsAi.map(({ group }) => group), ...grouped.slice(offset + active.batchSize)];
           for (const group of remainingGroups) {
             for (const item of group) {
               await this.complete(item.id, revision, item, null, retryAfter);
             }
           }
         }
+        this.realtime?.markBatchFailed(remainingGroups.flat().map(toSeed), error, retry);
         throw error;
       }
       for (const [index, { group }] of needsAi.entries()) {
         const classification = classifications[index] ?? null;
         for (const item of group) {
-          await this.complete(item.id, revision, item, classification, null);
+          const outcome = await this.complete(item.id, revision, item, classification, null);
+          if (!outcome.recorded) {
+            this.realtime?.markSkipped([item.id]);
+          } else if (outcome.suggested) {
+            this.realtime?.markSuggested(toSeed(item), 'AI', {
+              productName: outcome.productName ?? classification?.productName,
+              confidence: outcome.confidence,
+            });
+          } else {
+            this.realtime?.markUnmatched(toSeed(item), 'AI');
+          }
         }
       }
     }
@@ -209,8 +266,8 @@ export class AiSuggestionsService {
 
   private async localSuggestionsForChunk(
     chunk: ClassificationInput[][],
-  ): Promise<Map<string, ProductSuggestion>> {
-    const resolved = new Map<string, ProductSuggestion>();
+  ): Promise<Map<string, { suggestion: ProductSuggestion; productName?: string }>> {
+    const resolved = new Map<string, { suggestion: ProductSuggestion; productName?: string }>();
     const merchantIds = [...new Set(chunk.flatMap((group) => (group[0]!.merchantId ? [group[0]!.merchantId] : [])))];
 
     if (merchantIds.length) {
@@ -241,14 +298,17 @@ export class AiSuggestionsService {
         if (parsed.data.productId) productIds.add(parsed.data.productId);
       }
       const activeProducts = productIds.size
-        ? new Set((await this.prisma.product.findMany({
+        ? new Map((await this.prisma.product.findMany({
             where: { id: { in: [...productIds] }, isActive: true },
-            select: { id: true },
-          })).map((product) => product.id))
-        : new Set<string>();
+            select: { id: true, name: true },
+          })).map((product) => [product.id, product.name]))
+        : new Map<string, string>();
       for (const [key, suggestion] of candidates) {
-        if (!suggestion.productId || activeProducts.has(suggestion.productId)) {
-          resolved.set(key, suggestion);
+        if (!suggestion.productId) {
+          resolved.set(key, { suggestion, productName: suggestion.productName });
+        } else {
+          const activeName = activeProducts.get(suggestion.productId);
+          if (activeName) resolved.set(key, { suggestion, productName: activeName });
         }
       }
     }
@@ -287,9 +347,12 @@ export class AiSuggestionsService {
         ? product.variants.filter((v) => v.sizeUnit === size.unit && v.sizeAmount.equals(size.amount))
         : [];
       resolved.set(key, {
-        confidence: 1,
-        productId: product.id,
-        ...(matchedVariants.length === 1 ? { productVariantId: matchedVariants[0]!.id } : {}),
+        suggestion: {
+          confidence: 1,
+          productId: product.id,
+          ...(matchedVariants.length === 1 ? { productVariantId: matchedVariants[0]!.id } : {}),
+        },
+        productName: product.name,
       });
     }
 
@@ -312,7 +375,7 @@ export class AiSuggestionsService {
   private async inputs(ids: string[], revision: string, now: Date, tx: Prisma.TransactionClient) {
     return tx.$queryRaw<ClassificationInput[]>`
       SELECT item.id, line.raw_name AS "rawName", receipt.merchant_id AS "merchantId",
-        merchant.name AS "merchantName", receipt.id AS "receiptId"
+        merchant.name AS "merchantName", receipt.id AS "receiptId", receipt.account_id AS "accountId"
       ${pendingItems(revision, now)} AND item.id = ANY(${ids}::uuid[])
       ORDER BY receipt.id, item.id
     `;
@@ -329,17 +392,29 @@ export class AiSuggestionsService {
     input: ClassificationInput,
     classification: ProductClassification | null,
     retryAfter: string | null,
-  ) {
-    await this.prisma.$transaction(async (tx) => {
+  ): Promise<{ recorded: boolean; suggested: boolean; productName?: string; confidence?: number }> {
+    return this.prisma.$transaction(async (tx) => {
       await this.receipts.lockReceipt(input.receiptId, tx);
       const [settings] = await tx.$queryRaw<{ updatedAt: Date }[]>`
         SELECT updated_at AS "updatedAt" FROM settings WHERE key = ${AI_SETTINGS_KEY} FOR SHARE
       `;
-      if (settings?.updatedAt.toISOString() !== revision) return;
+      if (settings?.updatedAt.toISOString() !== revision) {
+        return { recorded: false, suggested: false };
+      }
       const current = await this.input(id, revision, new Date(), tx);
-      if (!current || current.rawName !== input.rawName || current.merchantName !== input.merchantName) return;
-      const suggestion = classification && await this.catalogueSuggestion(classification, tx);
+      if (!current || current.rawName !== input.rawName || current.merchantName !== input.merchantName) {
+        return { recorded: false, suggested: false };
+      }
+      const resolved = classification ? await this.catalogueSuggestion(classification, tx) : null;
+      const suggestion = resolved?.suggestion ?? null;
       await this.inbox.recordProductClassification(id, revision, suggestion, tx, retryAfter);
+      if (!suggestion) return { recorded: true, suggested: false };
+      return {
+        recorded: true,
+        suggested: true,
+        productName: resolved?.productName ?? suggestion.productName,
+        confidence: suggestion.confidence,
+      };
     });
   }
 
@@ -349,16 +424,21 @@ export class AiSuggestionsService {
     input: ClassificationInput,
     suggestion: ProductSuggestion,
     retryAfter: string | null,
-  ) {
-    await this.prisma.$transaction(async (tx) => {
+  ): Promise<{ recorded: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
       await this.receipts.lockReceipt(input.receiptId, tx);
       const [settings] = await tx.$queryRaw<{ updatedAt: Date }[]>`
         SELECT updated_at AS "updatedAt" FROM settings WHERE key = ${AI_SETTINGS_KEY} FOR SHARE
       `;
-      if (settings?.updatedAt.toISOString() !== revision) return;
+      if (settings?.updatedAt.toISOString() !== revision) {
+        return { recorded: false };
+      }
       const current = await this.input(id, revision, new Date(), tx);
-      if (!current || current.rawName !== input.rawName || current.merchantName !== input.merchantName) return;
+      if (!current || current.rawName !== input.rawName || current.merchantName !== input.merchantName) {
+        return { recorded: false };
+      }
       await this.inbox.recordProductClassification(id, revision, suggestion, tx, retryAfter);
+      return { recorded: true };
     });
   }
 
@@ -374,23 +454,23 @@ export class AiSuggestionsService {
       confidence,
     }: ProductClassification,
     tx: Prisma.TransactionClient,
-  ): Promise<ProductSuggestion | null> {
+  ): Promise<{ suggestion: ProductSuggestion; productName: string } | null> {
     const products = await tx.product.findMany({
       where: { name: { equals: productName, mode: 'insensitive' }, isActive: true },
-      select: { id: true },
+      select: { id: true, name: true },
       take: 2,
     });
     if (products.length > 1) return null;
     const [product] = products;
     if (product) {
-      if (!variant) return { confidence, productId: product.id };
+      if (!variant) return { suggestion: { confidence, productId: product.id }, productName: product.name };
       const known = await tx.productVariant.findUnique({
         where: { productId_name: { productId: product.id, name: variant.name } },
       });
-      if (!known) return { confidence, productId: product.id, variant };
+      if (!known) return { suggestion: { confidence, productId: product.id, variant }, productName: product.name };
       return known.sizeUnit === variant.sizeUnit && known.sizeAmount.equals(variant.sizeAmount.replace(',', '.'))
-        ? { confidence, productId: product.id, productVariantId: known.id }
-        : { confidence, productId: product.id };
+        ? { suggestion: { confidence, productId: product.id, productVariantId: known.id }, productName: product.name }
+        : { suggestion: { confidence, productId: product.id }, productName: product.name };
     }
 
     const candidateNames = [...new Set(
@@ -415,15 +495,18 @@ export class AiSuggestionsService {
     const matchedCategoryId = categories.length === 1 && category ? category.id : undefined;
     const displayCategoryName = categoryName ?? categoryNameSk ?? categoryNameEn ?? undefined;
     return {
-      confidence,
+      suggestion: {
+        confidence,
+        productName,
+        ...(matchedCategoryId ? { categoryId: matchedCategoryId } : {}),
+        ...(displayCategoryName ? { categoryName: displayCategoryName } : {}),
+        ...(!matchedCategoryId && categoryNameSk ? { categoryNameSk } : {}),
+        ...(!matchedCategoryId && categoryNameEn ? { categoryNameEn } : {}),
+        ...(!matchedCategoryId && parentCategoryName ? { parentCategoryName } : {}),
+        ...(defaultUnit ? { defaultUnit } : {}),
+        ...(variant ? { variant } : {}),
+      },
       productName,
-      ...(matchedCategoryId ? { categoryId: matchedCategoryId } : {}),
-      ...(displayCategoryName ? { categoryName: displayCategoryName } : {}),
-      ...(!matchedCategoryId && categoryNameSk ? { categoryNameSk } : {}),
-      ...(!matchedCategoryId && categoryNameEn ? { categoryNameEn } : {}),
-      ...(!matchedCategoryId && parentCategoryName ? { parentCategoryName } : {}),
-      ...(defaultUnit ? { defaultUnit } : {}),
-      ...(variant ? { variant } : {}),
     };
   }
 }
