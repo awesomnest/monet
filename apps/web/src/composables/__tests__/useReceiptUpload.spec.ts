@@ -184,4 +184,24 @@ describe('useReceiptUpload (code-only offline outbox)', () => {
     expect(up.entries.value).toHaveLength(1)
     expect(up.entries.value[0]!.queued).toBe(true)
   })
+
+  it('keeps decoding subsequent photos if queuing an earlier photo throws unexpectedly', async () => {
+    const outbox = useOutboxStore()
+    vi.spyOn(outbox, 'enqueue').mockRejectedValueOnce(new Error('storage failure'))
+    decodeMock
+      .mockResolvedValueOnce({ ok: true, uid: UID1 })
+      .mockResolvedValueOnce({ ok: true, uid: UID2 })
+    apiMock.mockResolvedValueOnce({ id: 'r2', status: 'PROCESSED', failureReason: null })
+
+    const up = useReceiptUpload(() => adult)
+    up.addFiles([png('first.png')])
+    await settle()
+    expect(up.decoding.value).toBe(0)
+
+    up.addFiles([png('second.png')])
+    await settle()
+    expect(up.decoding.value).toBe(0)
+    expect(apiMock).toHaveBeenCalledTimes(1)
+    expect(apiMock.mock.calls[0]![2]).toEqual({ qrPayload: UID2, accountId: 'acc-1' })
+  })
 })
