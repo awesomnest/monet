@@ -15,6 +15,7 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 
 ### Added
 
+- Add authenticated realtime WebSocket progress notifications (`/api/v1/inbox/ai-check/ws` and `GET /api/v1/inbox/ai-check/status`) for Inbox AI checks (`AiCheckRealtimeService`, `AiCheckSocketService`, `useAiCheckSocket`, and `AiCheckStatusPanel`), streaming live queued, processing, suggested, unmatched, retrying/rate-limited, rejected, and failed counts plus per-item outcomes into `InboxView` and `AiSettings`, automatically refreshing Inbox items silently in place and updating Vite dev proxy (`ws: true`) and `deploy/nginx-site.conf.example` WebSocket headers.
 - Add a default-off DALI food service API with scoped service credentials, food-only price observations, and resumable catalogue, purchase, and offer feeds.
 
 - Optional Groq AI provider (`GROQ` / `GROQ_API_KEY`, OpenAI-compatible `https://api.groq.com/openai/v1/chat/completions`) in Settings → AI, API configuration/Compose templates, and documentation, with `reasoning_effort` tuning for Groq reasoning models (`qwen3` / `gpt-oss`).

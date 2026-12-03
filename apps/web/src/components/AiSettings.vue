@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiInput from '@/components/ui/UiInput.vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, ApiError } from '@/api/client'
 import {
@@ -12,12 +12,15 @@ import {
   type AiProvider,
   type AiSettings,
 } from '@/api/types'
+import AiCheckStatusPanel from '@/components/AiCheckStatusPanel.vue'
+import { useAiCheckSocket } from '@/composables/useAiCheckSocket'
 import { errorText } from '@/utils/errors'
 
 const DEFAULT_BATCH_SIZE = 100
 const DEFAULT_RETRY_INTERVAL_MINUTES = 60
 
 const { t } = useI18n()
+const aiSocket = useAiCheckSocket()
 const settings = ref<AiSettings | null>(null)
 const provider = ref<AiProvider>('OFF')
 const model = ref('')
@@ -36,6 +39,15 @@ const testError = ref('')
 const testModels = ref<AiModelTestResult[]>([])
 const checkStatus = ref('')
 const checkError = ref('')
+const dismissedRunId = ref<string | null>(null)
+const showLiveStatus = computed(() =>
+  Boolean(
+    aiSocket.snapshot.value &&
+      aiSocket.snapshot.value.status !== 'IDLE' &&
+      aiSocket.snapshot.value.counts.total > 0 &&
+      aiSocket.snapshot.value.runId !== dismissedRunId.value,
+  ),
+)
 
 const options = computed(() =>
   AI_PROVIDERS.map((value) => ({ value, title: t(`settings.aiSettings.providers.${value}`) })),
@@ -234,6 +246,8 @@ async function checkInboxNow() {
   checkingInbox.value = true
   checkStatus.value = ''
   checkError.value = ''
+  dismissedRunId.value = null
+  aiSocket.connect()
   try {
     const result = await api<AiInboxCheckResult>('POST', '/settings/ai/check-inbox')
     checkStatus.value = result.queued > 0
@@ -245,6 +259,10 @@ async function checkInboxNow() {
     checkingInbox.value = false
   }
 }
+
+watch(aiSocket.snapshot, (next, previous) => {
+  if (next?.runId && next.runId !== previous?.runId) dismissedRunId.value = null
+})
 
 onMounted(load)
 </script>
@@ -353,6 +371,13 @@ onMounted(load)
           >
             {{ checkError || checkStatus }}
           </div>
+          <AiCheckStatusPanel
+            v-if="showLiveStatus"
+            class="monet-after"
+            :snapshot="aiSocket.snapshot.value!"
+            :connection-state="aiSocket.connectionState.value"
+            @dismiss="dismissedRunId = aiSocket.snapshot.value?.runId ?? null"
+          />
         </template>
         <p v-if="hasSavedKey && settings.aiProvider !== provider" class="monet-after monet-muted">
           {{ t('settings.aiSettings.changeProvider') }}

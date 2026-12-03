@@ -105,7 +105,7 @@ MONET starts with AI set to **Off**. Under **Settings → AI**, an administrator
 
 - UI-saved keys are encrypted at rest with AES-256-GCM (derived from `JWT_SECRET`). Environment fallbacks (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LOCAL_AI_API_KEY`) are used when no key is saved in the UI. Re-enter UI-saved keys after rotating `JWT_SECRET`.
 - List up to 10 comma-separated models in priority order for automatic fallback; **Test connection** checks every listed model.
-- Configure **Items per AI call** (`1`–`100`, default `100`) and **Periodic Inbox re-check** (`5`–`1440` minutes, default `60`, or `0` to disable). Use **Check Inbox now** in Settings or **Check Inbox with AI** in Inbox to trigger immediate retries.
+- Configure **Items per AI call** (`1`–`100`, default `100`) and **Periodic Inbox re-check** (`5`–`1440` minutes, default `60`, or `0` to disable). Use **Check Inbox now** in Settings or **Check Inbox with AI** in Inbox to trigger immediate retries; live WebSocket updates (`/api/v1/inbox/ai-check/ws`) stream queued, processing, suggested, unmatched, retrying, rejected, and failed counts plus item outcomes in real time.
 - Only receipt item names, merchant names, and existing household category names are sent (no prices, amounts, or account details). Approving a suggestion for an unmapped category automatically creates and links the bilingual (`nameSk` / `nameEn`) category. Rejected suggestions stay suppressed and leave the line open for manual mapping.
 
 ### Users, Roles & Households

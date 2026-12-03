@@ -84,7 +84,7 @@ export default defineConfig({
     port: 18480,
     strictPort: true,
     proxy: {
-      '/api': { target: 'http://127.0.0.1:18481' },
+      '/api': { target: 'http://127.0.0.1:18481', ws: true },
     },
   },
 })

@@ -39,6 +39,8 @@ let accessToken: string | null = null
 let refreshing: Promise<RefreshResult> | null = null
 let onSessionLost: () => void = () => {}
 
+export const getAccessToken = (): string | null => accessToken
+
 export const setAccessToken = (token: string | null): void => {
   accessToken = token
 }

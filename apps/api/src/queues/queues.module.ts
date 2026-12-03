@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { AiCheckRealtimeService } from '../ai/ai-check-realtime.service.js';
+import { AiCheckSocketService } from '../ai/ai-check-socket.service.js';
 import { AiSuggestionsService } from '../ai/ai-suggestions.service.js';
 import { BackupsController } from '../backup/backups.controller.js';
 import { BackupsService } from '../backup/backups.service.js';
@@ -12,7 +14,7 @@ import { QueueService } from './queue.service.js';
 @Module({
   imports: [ReceiptsModule, InboxModule, ExchangeRatesModule],
   controllers: [ReceiptBatchesController, BackupsController, InboxAiController],
-  providers: [QueueService, BackupsService, AiSuggestionsService],
-  exports: [QueueService],
+  providers: [QueueService, BackupsService, AiSuggestionsService, AiCheckRealtimeService, AiCheckSocketService],
+  exports: [QueueService, AiCheckRealtimeService],
 })
 export class QueuesModule {}

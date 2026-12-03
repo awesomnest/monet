@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { AppConfig } from '../config/app-config.js';
@@ -9,6 +9,7 @@ import { FoodServicePrincipalController } from './food-service-principal.control
 import { FoodServicePrincipalService } from './food-service-principal.service.js';
 import { LoginLimiter } from './login-limiter.js';
 
+@Global()
 @Module({
   imports: [
     JwtModule.registerAsync({
@@ -22,5 +23,6 @@ import { LoginLimiter } from './login-limiter.js';
   ],
   controllers: [AuthController, FoodServicePrincipalController],
   providers: [AuthService, FoodServicePrincipalService, LoginLimiter, { provide: APP_GUARD, useClass: AuthGuard }],
+  exports: [JwtModule],
 })
 export class AuthModule {}
