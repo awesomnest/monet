@@ -15,6 +15,7 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 
 ### Added
 
+- Add administrator DALI settings in English and Slovak for food category approval and service credential issuance, rotation, and revocation.
 - Add a default-off DALI food service API with scoped service credentials, food-only price observations, and resumable catalogue, purchase, and offer feeds.
 
 - Optional Groq AI provider (`GROQ` / `GROQ_API_KEY`, OpenAI-compatible `https://api.groq.com/openai/v1/chat/completions`) in Settings → AI, API configuration/Compose templates, and documentation, with `reasoning_effort` tuning for Groq reasoning models (`qwen3` / `gpt-oss`).

@@ -78,6 +78,7 @@ See the consolidated deployment guide in **[deploy/README.md](deploy/README.md)*
 | `EKASA_*` | Optional Slovakia eKasa lookup endpoint, headers, throttle interval, and daily cap (default `200`). |
 | `BACKUP_HOST_DIR`, `BACKUP_SECRETS_DIR`, `BACKUP_RCLONE_REMOTE` | Backup storage, mounted passphrase secrets directory, and optional rclone cloud destination. |
 | `CATALOGUE_SOURCE_URL`, `CATALOGUE_GITHUB_*` | Optional shared product catalogue pull and PR settings. |
+| `DALI_FOOD_SERVICE_ENABLED` | Enables the default-off DALI food service and its administrator settings. |
 
 ---
 
@@ -90,6 +91,12 @@ Administrators and adults manage products, brands, variants, and item mappings u
 - Search products by name or brand, set default units/categories, manage size variants & barcodes, and inspect unit-normalized **Price history** across shops.
 - Merge duplicate products transactionally (moves receipt items and mappings to the target and writes an audit record).
 - Open **Settings → Catalogue → Catalogue sync** to preview a pull, import/export JSON (up to 2 MiB), resolve conflicts, or open a catalogue PR. Local manual mappings take precedence at the same key. Configure `CATALOGUE_SOURCE_URL` (HTTPS JSON) and optionally `CATALOGUE_GITHUB_REPO`, `CATALOGUE_GITHUB_BRANCH`, `CATALOGUE_GITHUB_PATH`, and `CATALOGUE_GITHUB_TOKEN`.
+
+### Read-only DALI Integration
+
+After enabling `DALI_FOOD_SERVICE_ENABLED` in the API deployment, an administrator can use **Settings → System → DALI** to approve individual food categories and issue, rotate, or revoke DALI credentials. Access covers approved food catalogue, purchases, prices, and offers through the `food.read` scope. Approval applies to each selected category individually.
+
+MONET displays a token once when it is issued or rotated. Copy it into DALI’s secret store and update DALI immediately after rotation, because the previous token stops working. Use HTTPS and verify the integration with test data before enabling live sync. [DALI setup and service contract](docs/architecture/dali-readonly-service-contract.md#deployment-and-verification)
 
 ### Optional AI Product Suggestions
 

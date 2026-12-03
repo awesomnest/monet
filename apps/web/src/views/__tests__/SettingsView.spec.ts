@@ -1,13 +1,22 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { defineComponent, h } from 'vue'
 import en from '@/i18n/en'
+import { ApiError } from '@/api/client'
+import { listFoodPrincipals } from '@/api/daliFoodService'
 import { useAuthStore } from '@/stores/auth'
 import PasswordView from '../PasswordView.vue'
 import SettingsView from '../SettingsView.vue'
+
+vi.mock('@/api/daliFoodService', () => ({ listFoodPrincipals: vi.fn<typeof listFoodPrincipals>() }))
+const listPrincipals = vi.mocked(listFoodPrincipals)
+
+beforeEach(() => {
+  listPrincipals.mockReset().mockRejectedValue(new ApiError(404, 'NOT_FOUND'))
+})
 
 const StubPage = defineComponent({
   name: 'StubPage',
@@ -40,6 +49,7 @@ function buildRouter() {
           { path: 'backup', name: 'settings-backup', component: StubPage },
           { path: 'system', name: 'settings-system', component: StubPage },
           { path: 'audit-logs', name: 'settings-audit-logs', component: StubPage },
+          { path: 'dali', name: 'settings-dali', component: StubPage },
         ],
       },
     ],
@@ -97,6 +107,28 @@ describe('SettingsView and PasswordView', () => {
       expect(navs[1]!.text()).toContain('Change password')
       expect(navs[1]!.text()).not.toContain('Users')
       expect(wrapper.find('section.password-panel h2').text()).toBe('Change password')
+      expect(listPrincipals).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows the DALI link in System for an enabled administrator', async () => {
+    listPrincipals.mockResolvedValue([])
+    const { wrapper } = await mountSettings('ADMIN', '/settings/system')
+    try {
+      expect(wrapper.get('a[href="/settings/dali"]').text()).toBe(en.dali.title)
+      expect(listPrincipals).toHaveBeenCalledOnce()
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps DALI hidden and redirects a deep link while the service is disabled', async () => {
+    const { wrapper, router } = await mountSettings('ADMIN', '/settings/dali')
+    try {
+      expect(router.currentRoute.value.name).toBe('settings-system')
+      expect(wrapper.find('a[href="/settings/dali"]').exists()).toBe(false)
     } finally {
       wrapper.unmount()
     }

@@ -3,7 +3,6 @@ import type { INestApplication } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
-import pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../src/app.module.js';
@@ -16,6 +15,7 @@ import { configureApp } from '../src/setup.js';
 const API = '/api/v1';
 const FOOD = '/service/food';
 const PRINCIPALS = '/admin/service-principals/food';
+const CATEGORIES = `${PRINCIPALS}/categories`;
 const run = randomUUID();
 
 interface IssuedCredential {
@@ -72,9 +72,11 @@ describe('DALI read-only food API (integration)', () => {
   let db: PrismaService;
   let adminId: string;
   let admin: string;
+  let adultId: string;
   let adult: string;
+  let inactiveAdmin: string;
 
-  const as = (token?: string, method: 'get' | 'post' | 'delete' = 'get', target = app) =>
+  const as = (token?: string, method: 'get' | 'post' | 'put' | 'delete' = 'get', target = app) =>
     (path: string) => {
       const call = request(target.getHttpServer())[method](API + path);
       return token ? call.set('Authorization', `Bearer ${token}`) : call;
@@ -87,22 +89,8 @@ describe('DALI read-only food API (integration)', () => {
     return response.body as IssuedCredential;
   };
 
-  const setFoodCategory = async (categoryId: string, allowed: boolean) => {
-    const schema = app.get(AppConfig).get('DATABASE_SCHEMA');
-    const connectionString = process.env.MIGRATE_DATABASE_URL;
-    if (!schema || !connectionString) throw new Error('DALI integration requires the throwaway migrator schema');
-    const migrator = new pg.Client({ connectionString, options: `-c search_path=${schema}` });
-    await migrator.connect();
-    try {
-      if (allowed) {
-        await migrator.query('INSERT INTO service_food_categories (category_id) VALUES ($1)', [categoryId]);
-      } else {
-        await migrator.query('DELETE FROM service_food_categories WHERE category_id = $1', [categoryId]);
-      }
-    } finally {
-      await migrator.end();
-    }
-  };
+  const setFoodCategory = (categoryId: string, approved: boolean) =>
+    as(admin, 'put')(`${CATEGORIES}/${categoryId}`).send({ approved }).expect(204);
 
   beforeAll(async () => {
     app = await createApp(true, true);
@@ -114,9 +102,14 @@ describe('DALI read-only food API (integration)', () => {
     const accountAdult = await db.user.create({
       data: { email: `dali-adult-${run}@test.invalid`, passwordHash: 'fixture', role: 'ADULT' },
     });
+    const accountInactive = await db.user.create({
+      data: { email: `dali-inactive-${run}@test.invalid`, passwordHash: 'fixture', role: 'ADMIN', isActive: false },
+    });
     adminId = accountAdmin.id;
+    adultId = accountAdult.id;
     admin = await jwt.signAsync({ sub: adminId, role: 'ADMIN' });
-    adult = await jwt.signAsync({ sub: accountAdult.id, role: 'ADULT' });
+    adult = await jwt.signAsync({ sub: adultId, role: 'ADULT' });
+    inactiveAdmin = await jwt.signAsync({ sub: accountInactive.id, role: 'ADMIN' });
   });
 
   afterAll(async () => app?.close());
@@ -127,10 +120,121 @@ describe('DALI read-only food API (integration)', () => {
     try {
       await as(credential.token, 'get', disabledApp)(`${FOOD}/capabilities`).expect(404);
       await as(admin, 'get', disabledApp)(PRINCIPALS).expect(404);
+      await as(admin, 'get', disabledApp)(CATEGORIES).expect(404);
+      await as(admin, 'put', disabledApp)(`${CATEGORIES}/${randomUUID()}`).send({ approved: true }).expect(404);
       await as(undefined, 'get', disabledApp)('/health').expect(200);
     } finally {
       await disabledApp.close();
     }
+  });
+
+  it('limits category settings to active administrators and validates the category and approval', async () => {
+    const { token } = await issue('Category management boundary');
+    const category = await db.category.create({
+      data: { nameEn: `Deleted ${run}`, nameSk: `Odstránené ${run}`, deletedAt: new Date() },
+    });
+    const categoryPath = `${CATEGORIES}/${category.id}`;
+
+    await as()(CATEGORIES).expect(401);
+    for (const denied of [adult, inactiveAdmin, token]) {
+      await as(denied)(CATEGORIES).expect(403);
+      await as(denied, 'put')(categoryPath).send({ approved: true }).expect(403);
+    }
+
+    await as(admin, 'put')(categoryPath).send({ approved: true }).expect(404);
+    await as(admin, 'put')(`${CATEGORIES}/${randomUUID()}`).send({ approved: true }).expect(404);
+    await as(admin, 'put')(`${CATEGORIES}/not-a-uuid`).send({ approved: true }).expect(400);
+
+    for (const body of [{}, { approved: null }, { approved: 'true' }, { approved: true, categoryId: category.id }]) {
+      await as(admin, 'put')(categoryPath).send(body).expect(400);
+    }
+    const listing = await as(admin)(CATEGORIES).expect(200);
+    expect(listing.headers['cache-control']).toContain('no-store');
+    expect(listing.body).not.toContainEqual(expect.objectContaining({ id: category.id }));
+    expect(await db.auditLog.count({ where: { entityType: 'food_service_category', entityId: category.id } })).toBe(0);
+  });
+
+  it('updates and audits only the selected live category, including repeated and concurrent requests', async () => {
+    const category = await db.category.create({
+      data: { nameEn: `Parent Food ${run}`, nameSk: `Rodič Jedlo ${run}` },
+    });
+    const child = await db.category.create({
+      data: { nameEn: `Child Food ${run}`, nameSk: `Dieťa Jedlo ${run}`, parentId: category.id },
+    });
+    const parentProduct = await db.product.create({ data: { name: 'Parent product', categoryId: category.id } });
+    const childProduct = await db.product.create({ data: { name: 'Child product', categoryId: child.id } });
+    const expectedParent = { id: category.id, nameEn: category.nameEn, nameSk: category.nameSk, parentId: null };
+    const expectedChild = { id: child.id, nameEn: child.nameEn, nameSk: child.nameSk, parentId: category.id, approved: false };
+    const before = await as(admin)(CATEGORIES).expect(200);
+    expect(before.body).toContainEqual({ ...expectedParent, approved: false });
+    expect(before.body).toContainEqual(expectedChild);
+
+    await setFoodCategory(category.id, false);
+    await Promise.all([setFoodCategory(category.id, true), setFoodCategory(category.id.toUpperCase(), true)]);
+    const after = await as(admin)(CATEGORIES).expect(200);
+    expect(after.body).toContainEqual({ ...expectedParent, approved: true });
+    expect(after.body).toContainEqual(expectedChild);
+
+    const { token } = await issue('Category exact scope');
+    const catalogue = (await as(token)(`${FOOD}/catalogue`).expect(200)).body as FoodPage<{ productId: string }>;
+    expect(catalogue.items).toContainEqual(expect.objectContaining({ productId: parentProduct.id }));
+    expect(catalogue.items).not.toContainEqual(expect.objectContaining({ productId: childProduct.id }));
+
+    await Promise.all([setFoodCategory(category.id, false), setFoodCategory(category.id, false)]);
+    const current = await as(admin)(CATEGORIES).expect(200);
+    expect(current.body).toContainEqual({ ...expectedParent, approved: false });
+    expect(current.body).toContainEqual(expectedChild);
+    const change = (await as(token)(`${FOOD}/catalogue`).query({ cursor: catalogue.nextCursor }).expect(200))
+      .body as FoodPage<{ productId: string }>;
+    expect(change.items).toEqual([{ productId: parentProduct.id, updatedAt: expect.any(String), deleted: true }]);
+
+    const audit = await db.auditLog.findMany({
+      where: { entityType: 'food_service_category', entityId: category.id },
+      select: { action: true, actorId: true, before: true, after: true },
+      orderBy: { id: 'asc' },
+    });
+    expect(audit).toEqual([
+      { action: 'food_service_category.approve', actorId: adminId, before: { approved: false }, after: { approved: true } },
+      { action: 'food_service_category.remove', actorId: adminId, before: { approved: true }, after: { approved: false } },
+    ]);
+  });
+
+  it('denies direct runtime approval writes and checks the administrator inside the approval function', async () => {
+    const category = await db.category.create({
+      data: { nameEn: `Restricted ${run}`, nameSk: `Obmedzené ${run}` },
+    });
+    const [privileges] = await db.$queryRaw<Array<{ role: string; insert: boolean; update: boolean; delete: boolean; truncate: boolean; publicExecute: boolean }>>`
+      SELECT current_user AS role,
+        has_table_privilege('service_food_categories', 'INSERT') AS insert,
+        has_table_privilege('service_food_categories', 'UPDATE') AS update,
+        has_table_privilege('service_food_categories', 'DELETE') AS delete,
+        has_table_privilege('service_food_categories', 'TRUNCATE') AS truncate,
+        EXISTS (
+          SELECT FROM pg_proc p, aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl
+          WHERE p.oid = 'food_set_category_approval(uuid,uuid,boolean)'::regprocedure
+            AND acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+        ) AS "publicExecute"
+    `;
+    expect(privileges).toEqual({ role: 'app', insert: false, update: false, delete: false, truncate: false, publicExecute: false });
+    await expect(db.$executeRaw`INSERT INTO service_food_categories (category_id) VALUES (${category.id}::uuid)`)
+      .rejects.toMatchObject({ meta: { driverAdapterError: { cause: { originalCode: '42501' } } } });
+
+    const [attempt] = await db.$queryRaw<Array<{ result: string }>>`
+      SELECT food_set_category_approval(${adultId}::uuid, ${category.id}::uuid, true) AS result
+    `;
+    expect(attempt.result).toBe('forbidden');
+
+    const rollback = new Error('Rollback approval fixture');
+    await expect(db.$transaction(async (tx) => {
+      const [approval] = await tx.$queryRaw<Array<{ result: string }>>`
+        SELECT food_set_category_approval(${adminId}::uuid, ${category.id}::uuid, true) AS result
+      `;
+      expect(approval.result).toBe('ok');
+      throw rollback;
+    })).rejects.toBe(rollback);
+    const listing = await as(admin)(CATEGORIES).expect(200);
+    expect(listing.body).toContainEqual(expect.objectContaining({ id: category.id, approved: false }));
+    expect(await db.auditLog.count({ where: { entityType: 'food_service_category', entityId: category.id } })).toBe(0);
   });
 
   it('isolates principals from existing user routes and audits credential lifecycle without secrets', async () => {
@@ -193,7 +297,7 @@ describe('DALI read-only food API (integration)', () => {
     expect(serialized).not.toMatch(/"(token|verifier|digest)"/i);
   });
 
-  it('publishes the service security scheme and all five GET operations in generated OpenAPI', async () => {
+  it('publishes service data and administrator category operations with their separate OpenAPI security', async () => {
     const response = await as()('/openapi.json').expect(200);
     expect(response.body.components.securitySchemes.foodServiceBearer).toMatchObject({
       type: 'http',
@@ -210,6 +314,19 @@ describe('DALI read-only food API (integration)', () => {
     expect(purchase.additionalProperties).toBe(false);
     expect(tombstone.additionalProperties).toBe(false);
     expect(Object.keys(tombstone.properties).sort()).toEqual(['deleted', 'lineId', 'lineVersion', 'updatedAt']);
+
+    const categoryList = response.body.paths[`${API}${CATEGORIES}`].get;
+    const categoryWrite = response.body.paths[`${API}${CATEGORIES}/{id}`].put;
+    expect(categoryList.security ?? response.body.security).toEqual([{ bearer: [] }]);
+    expect(categoryWrite.security ?? response.body.security).toEqual([{ bearer: [] }]);
+    const categoryRef = categoryList.responses['200'].content['application/json'].schema.items.$ref as string;
+    const writeRef = categoryWrite.requestBody.content['application/json'].schema.$ref as string;
+    const categorySchema = response.body.components.schemas[categoryRef.split('/').at(-1)!];
+    const writeSchema = response.body.components.schemas[writeRef.split('/').at(-1)!];
+    expect(Object.keys(categorySchema.properties).sort()).toEqual(['approved', 'id', 'nameEn', 'nameSk', 'parentId']);
+    expect(writeSchema.properties).toEqual({ approved: { type: 'boolean' } });
+    expect(writeSchema.required).toEqual(['approved']);
+    expect(categoryWrite.responses['204']).toBeDefined();
   });
 
   it('exports only classified food fields and supports replay, corrections and deletion tombstones', async () => {
