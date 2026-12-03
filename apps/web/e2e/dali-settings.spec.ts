@@ -99,7 +99,7 @@ async function mockSettingsApi(
       case '/api/v1/notifications/unread-count':
         return route.fulfill({ json: { total: 0, count: 0 } })
       case '/api/v1/settings':
-        return route.fulfill({ json: { baseCurrency: 'EUR', version: '0.4.0' } })
+        return route.fulfill({ json: { baseCurrency: 'EUR', version: '0.4.0', daliFoodServiceEnabled: enabled } })
       case '/api/v1/ready':
         return route.fulfill({ json: { status: 'ok' } })
       case '/api/v1/events/upcoming':
@@ -247,7 +247,6 @@ test.describe('DALI Settings', () => {
     await expect(page).toHaveURL(/\/settings\/system$/)
     await expect(page.getByRole('heading', { name: en.settings.failedJobs })).toBeVisible()
     await expect(page.getByRole('link', { name: en.dali.title, exact: true })).toHaveCount(0)
-    expect(managementRequests).toContain(`GET ${servicePath}`)
-    expect(managementRequests.every((request) => request === `GET ${servicePath}`)).toBe(true)
+    expect(managementRequests).toEqual([])
   })
 })

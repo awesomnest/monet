@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { listFoodPrincipals } from '@/api/daliFoodService'
+import { isFoodServiceEnabled } from '@/api/daliFoodService'
 import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
@@ -54,8 +54,8 @@ watch([() => auth.user?.id, () => auth.isAdmin, () => auth.offlineMode], async (
   let current = true
   onCleanup(() => { current = false })
   try {
-    await listFoodPrincipals()
-    if (current) daliAvailability.value = 'enabled'
+    const enabled = await isFoodServiceEnabled()
+    if (current) daliAvailability.value = enabled ? 'enabled' : 'unavailable'
   } catch {
     if (current) daliAvailability.value = 'unavailable'
   }

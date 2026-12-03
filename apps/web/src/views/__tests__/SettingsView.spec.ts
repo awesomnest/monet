@@ -5,17 +5,16 @@ import { createI18n } from 'vue-i18n'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { defineComponent, h } from 'vue'
 import en from '@/i18n/en'
-import { ApiError } from '@/api/client'
-import { listFoodPrincipals } from '@/api/daliFoodService'
+import { isFoodServiceEnabled } from '@/api/daliFoodService'
 import { useAuthStore } from '@/stores/auth'
 import PasswordView from '../PasswordView.vue'
 import SettingsView from '../SettingsView.vue'
 
-vi.mock('@/api/daliFoodService', () => ({ listFoodPrincipals: vi.fn<typeof listFoodPrincipals>() }))
-const listPrincipals = vi.mocked(listFoodPrincipals)
+vi.mock('@/api/daliFoodService', () => ({ isFoodServiceEnabled: vi.fn<typeof isFoodServiceEnabled>() }))
+const foodServiceEnabled = vi.mocked(isFoodServiceEnabled)
 
 beforeEach(() => {
-  listPrincipals.mockReset().mockRejectedValue(new ApiError(404, 'NOT_FOUND'))
+  foodServiceEnabled.mockReset().mockResolvedValue(false)
 })
 
 const StubPage = defineComponent({
@@ -107,18 +106,18 @@ describe('SettingsView and PasswordView', () => {
       expect(navs[1]!.text()).toContain('Change password')
       expect(navs[1]!.text()).not.toContain('Users')
       expect(wrapper.find('section.password-panel h2').text()).toBe('Change password')
-      expect(listPrincipals).not.toHaveBeenCalled()
+      expect(foodServiceEnabled).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
     }
   })
 
   it('shows the DALI link in System for an enabled administrator', async () => {
-    listPrincipals.mockResolvedValue([])
+    foodServiceEnabled.mockResolvedValue(true)
     const { wrapper } = await mountSettings('ADMIN', '/settings/system')
     try {
       expect(wrapper.get('a[href="/settings/dali"]').text()).toBe(en.dali.title)
-      expect(listPrincipals).toHaveBeenCalledOnce()
+      expect(foodServiceEnabled).toHaveBeenCalledOnce()
     } finally {
       wrapper.unmount()
     }

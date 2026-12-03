@@ -115,11 +115,15 @@ describe('DALI read-only food API (integration)', () => {
   afterAll(async () => app?.close());
 
   it('keeps service routes disabled when the feature flag is off', async () => {
+    const enabled = await as(admin)('/settings').expect(200);
+    expect(enabled.body.daliFoodServiceEnabled).toBe(true);
     const credential = await issue('Disabled flag');
     const disabledApp = await createApp(false);
     try {
       await as(credential.token, 'get', disabledApp)(`${FOOD}/capabilities`).expect(404);
       await as(admin, 'get', disabledApp)(PRINCIPALS).expect(404);
+      const disabled = await as(admin, 'get', disabledApp)('/settings').expect(200);
+      expect(disabled.body.daliFoodServiceEnabled).toBe(false);
       await as(admin, 'get', disabledApp)(CATEGORIES).expect(404);
       await as(admin, 'put', disabledApp)(`${CATEGORIES}/${randomUUID()}`).send({ approved: true }).expect(404);
       await as(undefined, 'get', disabledApp)('/health').expect(200);

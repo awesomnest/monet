@@ -17,7 +17,7 @@ With the feature enabled, an administrator can use these endpoints under `/api/v
 | `GET /categories` | List live categories with their UUID, bilingual names, parent UUID, and approval status |
 | `PUT /categories/{id}` with `{"approved":true}` or `{"approved":false}` | Set approval for a live category and return `204`. Repeating the same setting has no additional effect. |
 
-**Settings → System → DALI** uses these operations. The category endpoints require an active MONET administrator. The database runtime role has read-only table access to the allowlist. Its approval function changes one live category and records the administrator, category ID, and before and after approval state in the same transaction.
+**Settings → System → DALI** discovers availability through the read-only `daliFoodServiceEnabled` field in the administrator settings response (`GET /api/v1/settings`). The category endpoints require an active MONET administrator. The database runtime role has read-only table access to the allowlist. Its approval function changes one live category and records the administrator, category ID, and before and after approval state in the same transaction.
 
 ## API version 1
 

@@ -23,6 +23,11 @@ export interface FoodCategory {
 
 const base = '/admin/service-principals/food'
 
+export async function isFoodServiceEnabled(): Promise<boolean> {
+  const settings = await api<{ daliFoodServiceEnabled: boolean }>('GET', '/settings')
+  return settings.daliFoodServiceEnabled === true
+}
+
 export const listFoodPrincipals = () => api<FoodPrincipal[]>('GET', base)
 export const issueFoodPrincipal = (name: string) => api<IssuedFoodPrincipal>('POST', base, { name })
 export const rotateFoodPrincipal = (id: string) => api<IssuedFoodPrincipal>('POST', `${base}/${encodeURIComponent(id)}/rotate`)
