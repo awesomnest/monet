@@ -106,7 +106,7 @@ python3 deploy/render-compose.py truenas .env.deploy /mnt/tank/apps/monet/config
 ### Upgrading a TrueNAS app
 
 1. Ensure encrypted backups and the backup passphrase are configured before upgrading a populated database.
-2. Update `API_IMAGE_REF` and `WEB_IMAGE_REF` in `.env.deploy` while keeping the app name, dataset paths, env directory, and datastore image family unchanged.
+2. After the release images are published, pin both `API_IMAGE_REF` and `WEB_IMAGE_REF` in `.env.deploy` to the same release tag (for example, `:0.4.1`). The renderer uses these references for the TrueNAS image change. Keep the existing app name, dataset paths, env directory, and datastore image family.
 3. Render and verify against your saved manifest:
    ```bash
    python3 deploy/render-compose.py truenas .env.deploy /mnt/tank/apps/monet/config \
