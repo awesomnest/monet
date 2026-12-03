@@ -20,6 +20,10 @@ const runId = randomUUID();
 const fixtureUid = () => `O-${randomUUID().replaceAll('-', '').toUpperCase()}`;
 const nonFinancialWrites = new Set([
   'POST /auth/login', 'POST /auth/refresh', 'POST /auth/logout', 'POST /auth/password',
+  // The food service integration suite checks credential issuance, rotation, and revocation audits.
+  'POST /admin/service-principals/food',
+  'POST /admin/service-principals/food/:id/rotate',
+  'DELETE /admin/service-principals/food/:id',
   'POST /users', 'PUT /users/:id', 'POST /users/:id/password',
   'POST /persons', 'PUT /persons/:id', 'DELETE /persons/:id',
   'PUT /settings', 'POST /settings/ai/test', 'POST /settings/ai/check-inbox', 'POST /inbox/ai-check',

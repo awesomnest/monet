@@ -5,6 +5,8 @@ import { AppConfig } from '../config/app-config.js';
 import { AuthController } from './auth.controller.js';
 import { AuthGuard } from './auth.guard.js';
 import { AuthService } from './auth.service.js';
+import { FoodServicePrincipalController } from './food-service-principal.controller.js';
+import { FoodServicePrincipalService } from './food-service-principal.service.js';
 import { LoginLimiter } from './login-limiter.js';
 
 @Module({
@@ -18,7 +20,7 @@ import { LoginLimiter } from './login-limiter.js';
       }),
     }),
   ],
-  controllers: [AuthController],
-  providers: [AuthService, LoginLimiter, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [AuthController, FoodServicePrincipalController],
+  providers: [AuthService, FoodServicePrincipalService, LoginLimiter, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AuthModule {}
