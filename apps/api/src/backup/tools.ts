@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { stat, readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { PassThrough, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -12,12 +13,21 @@ function validateSecret(raw: string | undefined, failure: string, minLength: num
   return secret;
 }
 
+async function readSecretFile(path: string, failure: string, minLength: number): Promise<string> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const file = await handle.stat();
+    if (!file.isFile() || file.size > 8192) throw new Error(failure);
+    return validateSecret(await handle.readFile('utf8'), failure, minLength);
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function readSecret(path: string | undefined, failure: string, minLength = 1): Promise<string> {
   try {
     if (!path) throw new Error();
-    const file = await stat(path);
-    if (!file.isFile() || file.size > 8192) throw new Error();
-    return validateSecret(await readFile(path, 'utf8'), failure, minLength);
+    return await readSecretFile(path, failure, minLength);
   } catch {
     throw new Error(failure);
   }
@@ -31,7 +41,7 @@ export async function readSecretWithFallback(
 ): Promise<string> {
   if (path) {
     try {
-      await stat(path);
+      return await readSecretFile(path, failure, minLength);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException)?.code;
       if (code === 'ENOENT' || code === 'ENOTDIR') {
@@ -39,7 +49,6 @@ export async function readSecretWithFallback(
       }
       throw new Error(failure);
     }
-    return readSecret(path, failure, minLength);
   }
   return validateSecret(fallback, failure, minLength);
 }
