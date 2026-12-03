@@ -2,6 +2,7 @@ name: monet-local
 
 x-backup-environment: &backup-environment
   BACKUP_DIR: /var/lib/monet/backups
+  BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
   BACKUP_PASSPHRASE_FILE: /run/monet-backup-secrets/passphrase
   BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
   BACKUP_RCLONE_PASSWORD_FILE: /run/monet-backup-secrets/rclone-password

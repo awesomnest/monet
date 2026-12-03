@@ -14,9 +14,11 @@ Create a file called `passphrase` in that directory. For example, run the follow
 (umask 077 && set -C && openssl rand -hex 32 > /etc/monet/backup-secrets/passphrase)
 ```
 
+For `monet.yaml` (OMV) or `compose.yaml` deployments where secrets live in `.env`, you can set `BACKUP_PASSPHRASE` (at least 16 characters, e.g. `openssl rand -hex 32`) in `.env` instead of creating a host file. When both are configured, the mounted `BACKUP_PASSPHRASE_FILE` takes precedence. For Nginx and TrueNAS deployments, keep using the read-only host file so the passphrase stays out of container environment inspection.
+
 Store an offline copy of the passphrase. Losing it makes the backups unrecoverable. Keep old passphrases as long as you keep any backup that used them.
 
-For development outside Compose, install PostgreSQL 16 client tools and set `BACKUP_DIR` and `BACKUP_PASSPHRASE_FILE` to absolute paths readable by the API process. Set `BACKUP_RCLONE_PASSWORD_FILE` and `BACKUP_RESTORE_DATABASE_URL_FILE` if you use those features.
+For development outside Compose, install PostgreSQL 16 client tools and set `BACKUP_DIR` and `BACKUP_PASSPHRASE_FILE` (or `BACKUP_PASSPHRASE`) readable by the API process. Set `BACKUP_RCLONE_PASSWORD_FILE` and `BACKUP_RESTORE_DATABASE_URL_FILE` if you use those features.
 
 Create a backup in Settings and wait for **Verified**. Each `.monet-backup` file contains a compressed PostgreSQL dump and its SHA-256 checksum under AES-256-GCM with a scrypt-derived key, a random salt and a random nonce. Monet reads the saved archive back and verifies it before making it available.
 
@@ -48,7 +50,7 @@ On a new server, create the `migrator` and restricted `app` roles first with the
   docker compose run --rm --no-deps migrate node dist/backup/restore-cli.js /var/lib/monet/backups/<archive>.monet-backup
   ```
 
-  Replace `<archive>` with the downloaded filename stem. A direct CLI run uses `BACKUP_PASSPHRASE_FILE` and `BACKUP_RESTORE_DATABASE_URL_FILE` to locate the secrets.
+  Replace `<archive>` with the downloaded filename stem. A direct CLI run uses `BACKUP_PASSPHRASE_FILE` (or `BACKUP_PASSPHRASE`) and `BACKUP_RESTORE_DATABASE_URL_FILE` to locate the secrets.
 
 After authentication and checksum verification, `pg_restore` applies the dump in a single transaction. The worker and CLI refuse an occupied database. Restore needs temporary disk space for the decrypted dump. The temporary file is private and is removed when the restore exits normally or handles an error.
 

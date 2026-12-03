@@ -6,6 +6,10 @@ This file records changes to MONET. Its format follows [Keep a Changelog 1.1.0](
 
 Builds from `main` use version `0.4.1` with the full commit SHA as build metadata.
 
+### Added
+
+- Support `BACKUP_PASSPHRASE` as an optional environment-variable fallback (minimum 16 characters, validated in `env.ts` without logging secret values) when no mounted `BACKUP_PASSPHRASE_FILE` is present across `monet-deploy-migrate.mjs`, `BackupsService`, and `restore-cli.ts`; pass `BACKUP_PASSPHRASE` in `monet.yaml` and `compose.yaml`, auto-generate it in `scripts/init-env.sh --omv`, and document file-over-env precedence in `.env.example`, `deploy/README.md`, and `deploy/backup-restore.md`.
+
 ## [0.4.1] - 2026-12-03
 
 ### Added

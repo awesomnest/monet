@@ -53,6 +53,15 @@ const schema = z
     GROQ_API_KEY: optionalApiKey,
     LOCAL_AI_API_KEY: optionalApiKey,
     BACKUP_DIR: z.string().min(1).default('backups'),
+    BACKUP_PASSPHRASE: z.preprocess(
+      (value) => value === '' ? undefined : value,
+      z
+        .string()
+        .min(16, 'BACKUP_PASSPHRASE must be at least 16 characters')
+        .max(8192)
+        .refine((value) => !value.includes('\0'), 'BACKUP_PASSPHRASE must not contain NUL bytes')
+        .optional(),
+    ),
     BACKUP_PASSPHRASE_FILE: z.preprocess((value) => value === '' ? undefined : value, z.string().min(1).optional()),
     BACKUP_RCLONE_REMOTE: z.preprocess((value) => value === '' ? undefined : value,
       z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*:[^:\r\n]*$/, 'Expected an rclone remote name and optional folder').optional()),

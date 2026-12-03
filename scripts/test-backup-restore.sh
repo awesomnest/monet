@@ -132,5 +132,36 @@ assert.equal(checkpoints.length, 1);
 assert.match(checkpoints[0], /-upgrade-.*\.monet-backup$/);
 migrate();
 assert.deepEqual(await readdir(upgradeDir), checkpoints);
-console.log('Verified that an upgrade requires an encrypted checkpoint and a no-op deployment takes no dump.');
+
+const envMigration = 'prisma/migrations/99990102000000_env_passphrase_smoke_test';
+await mkdir(envMigration);
+await writeFile(join(envMigration, 'migration.sql'), 'CREATE TABLE backup_env_upgrade_test (id integer PRIMARY KEY);');
+const envUpgradeProbe = "SELECT to_regclass('public.backup_env_upgrade_test') IS NOT NULL AS applied";
+const envPassphrase = randomBytes(32).toString('hex');
+execFileSync(process.execPath, ['monet-deploy-migrate.mjs'], {
+  env: {
+    ...migrationEnv,
+    BACKUP_PASSPHRASE_FILE: join(directory, 'missing-passphrase'),
+    BACKUP_PASSPHRASE: envPassphrase,
+  },
+  stdio: 'pipe',
+});
+assert.deepEqual(await query(`${ownerUrl}/upgrade`, envUpgradeProbe), [{ applied: true }]);
+const allCheckpoints = await readdir(upgradeDir);
+assert.equal(allCheckpoints.length, 2);
+const envCheckpoint = allCheckpoints.find((name) => !checkpoints.includes(name));
+assert.ok(envCheckpoint);
+await query(`${adminUrl}/postgres`, 'CREATE DATABASE recovery_env OWNER migrator TEMPLATE template0');
+const recoveryEnvUrlFile = join(directory, 'restore-env-database-url');
+await writeFile(recoveryEnvUrlFile, `${ownerUrl}/recovery_env`, { mode: 0o600 });
+execFileSync(process.execPath, ['dist/backup/restore-cli.js', join(upgradeDir, envCheckpoint)], {
+  env: {
+    ...process.env,
+    BACKUP_PASSPHRASE_FILE: join(directory, 'missing-passphrase'),
+    BACKUP_PASSPHRASE: envPassphrase,
+    BACKUP_RESTORE_DATABASE_URL_FILE: recoveryEnvUrlFile,
+  },
+});
+assert.deepEqual(await query(`${ownerUrl}/recovery_env`, upgradeProbe), [{ applied: true }]);
+console.log('Verified that upgrades require an encrypted checkpoint, support BACKUP_PASSPHRASE fallback, and no-op deployments take no dump.');
 JS

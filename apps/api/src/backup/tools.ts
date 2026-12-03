@@ -3,17 +3,45 @@ import { stat, readFile } from 'node:fs/promises';
 import { PassThrough, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+function validateSecret(raw: string | undefined, failure: string, minLength: number): string {
+  if (raw === undefined) throw new Error(failure);
+  const secret = raw.replace(/\r?\n$/, '');
+  if (secret.length < minLength || secret.length > 8192 || secret.includes('\0')) {
+    throw new Error(failure);
+  }
+  return secret;
+}
+
 export async function readSecret(path: string | undefined, failure: string, minLength = 1): Promise<string> {
   try {
     if (!path) throw new Error();
     const file = await stat(path);
     if (!file.isFile() || file.size > 8192) throw new Error();
-    const secret = (await readFile(path, 'utf8')).replace(/\r?\n$/, '');
-    if (secret.length < minLength || secret.includes('\0')) throw new Error();
-    return secret;
+    return validateSecret(await readFile(path, 'utf8'), failure, minLength);
   } catch {
     throw new Error(failure);
   }
+}
+
+export async function readSecretWithFallback(
+  path: string | undefined,
+  fallback: string | undefined,
+  failure: string,
+  minLength = 1,
+): Promise<string> {
+  if (path) {
+    try {
+      await stat(path);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') {
+        return validateSecret(fallback, failure, minLength);
+      }
+      throw new Error(failure);
+    }
+    return readSecret(path, failure, minLength);
+  }
+  return validateSecret(fallback, failure, minLength);
 }
 
 export async function runTool<T>(
