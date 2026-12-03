@@ -98,7 +98,7 @@ export function useReceiptUpload(options: () => UploadOptions) {
         continue
       }
       decoding.value++
-      photoChain = photoChain.then(async () => {
+      const runFile = async () => {
         try {
           const decoded = await decodePhotoQr(file)
           if (decoded.ok) {
@@ -110,7 +110,8 @@ export function useReceiptUpload(options: () => UploadOptions) {
         } finally {
           decoding.value = Math.max(0, decoding.value - 1)
         }
-      })
+      }
+      photoChain = photoChain.then(runFile, runFile).catch(() => undefined)
     }
   }
 

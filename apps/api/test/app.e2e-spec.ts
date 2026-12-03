@@ -277,13 +277,16 @@ describe('MONET API (integration)', () => {
       await prisma.setting.create({ data: { key: 'aiApiKey', value: 'stored-secret' } });
 
       const result = await request(server).get('/api/v1/settings').set('Authorization', authorization).expect(200);
-      expect(result.body).toEqual({ aiProvider: 'OFF', updatedAt: null, baseCurrency: 'EUR', version: expect.any(String) });
+      expect(result.body).toEqual({
+        aiProvider: 'OFF', updatedAt: null, baseCurrency: 'EUR', version: expect.any(String), daliFoodServiceEnabled: expect.any(Boolean),
+      });
       const malformed = await prisma.setting.create({ data: { key: 'aiProvider', value: { apiKey: 'stored-secret' } } });
       try {
         const legacy = await request(server).get('/api/v1/settings').set('Authorization', authorization).expect(200);
         expect(legacy.body).toEqual({ ...result.body, updatedAt: malformed.updatedAt.toISOString() });
         for (const invalid of [
           { aiProvider: 'OFF', updatedAt: null, aiApiKey: 'rejected-secret' },
+          { aiProvider: 'OFF', updatedAt: null, daliFoodServiceEnabled: true },
           { aiProvider: 'OFF', updatedAt: null, baseCurrency: 'USD' },
           { aiProvider: 'invalid', updatedAt: null },
           { aiProvider: 'LOCAL' },

@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Post } from '@nestjs/common';
-import { ApiCreatedResponse, ApiOkResponse, ApiProperty } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { ApiCreatedResponse, ApiNoContentResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiProperty } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { FoodServiceManagement, Roles } from './auth.guard.js';
 import { CurrentUser, type AuthUser } from './current-user.js';
+import { FoodServiceCategoryDto, SetFoodServiceCategoryApprovalDto } from './food-service-category.dto.js';
+import { FoodServiceCategoryService } from './food-service-category.service.js';
 import { FoodServicePrincipalService } from './food-service-principal.service.js';
 
 class IssueFoodServicePrincipalDto {
@@ -44,13 +46,38 @@ class IssuedFoodServicePrincipalDto extends FoodServicePrincipalDto {
 @FoodServiceManagement()
 @Roles('ADMIN')
 export class FoodServicePrincipalController {
-  constructor(private readonly principals: FoodServicePrincipalService) {}
+  constructor(
+    private readonly principals: FoodServicePrincipalService,
+    private readonly categories: FoodServiceCategoryService,
+  ) {}
 
   @Get()
   @Header('Cache-Control', 'no-store')
   @ApiOkResponse({ type: [FoodServicePrincipalDto] })
   list() {
     return this.principals.list();
+  }
+
+  @Get('categories')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'List live categories and their food service approvals' })
+  @ApiOkResponse({ type: [FoodServiceCategoryDto] })
+  listCategories() {
+    return this.categories.list();
+  }
+
+  @Put('categories/:id')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Set food service approval for one category' })
+  @ApiNoContentResponse({ description: 'Approval set to the requested state.' })
+  @ApiNotFoundResponse({ description: 'The service is disabled or the category does not exist or is deleted.' })
+  setCategoryApproval(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SetFoodServiceCategoryApprovalDto,
+    @CurrentUser() actor: AuthUser,
+  ) {
+    return this.categories.setApproval(id, dto.approved, actor.id);
   }
 
   @Post()
