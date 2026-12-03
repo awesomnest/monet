@@ -158,6 +158,7 @@ export class SettingsService {
     return {
       ...publicSettings,
       ...metadata,
+      daliFoodServiceEnabled: this.config.get('DALI_FOOD_SERVICE_ENABLED'),
       ...(settings.aiProvider !== 'OFF'
         ? {
           aiBatchSize: aiBatchSize(settings),

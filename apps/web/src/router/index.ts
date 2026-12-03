@@ -51,6 +51,7 @@ const router = createRouter({
         { path: 'backup', name: 'settings-backup', component: () => import('@/components/BackupSettings.vue'), meta: { admin: true } },
         { path: 'system', name: 'settings-system', component: () => import('@/components/SettingsSection.vue'), props: { section: 'system' }, meta: { admin: true } },
         { path: 'audit-logs', name: 'settings-audit-logs', component: () => import('@/views/AuditLogView.vue'), meta: { admin: true } },
+        { path: 'dali', name: 'settings-dali', component: () => import('@/components/DaliFoodServicePanel.vue'), meta: { admin: true } },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: '/' },

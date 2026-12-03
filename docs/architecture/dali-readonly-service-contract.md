@@ -14,6 +14,10 @@ With the feature enabled, an administrator can use these endpoints under `/api/v
 | `GET /` | List principal metadata |
 | `POST /{id}/rotate` | Return a replacement credential for an active principal |
 | `DELETE /{id}` | Revoke the principal |
+| `GET /categories` | List live categories with their UUID, bilingual names, parent UUID, and approval status |
+| `PUT /categories/{id}` with `{"approved":true}` or `{"approved":false}` | Set approval for a live category and return `204`. Repeating the same setting has no additional effect. |
+
+**Settings → System → DALI** discovers availability through the read-only `daliFoodServiceEnabled` field in the administrator settings response (`GET /api/v1/settings`). The category endpoints require an active MONET administrator. The database runtime role has read-only table access to the allowlist. Its approval function changes one live category and records the administrator, category ID, and before and after approval state in the same transaction.
 
 ## API version 1
 
@@ -31,7 +35,7 @@ Catalogue, purchase, and offer rows carry `updatedAt` and `deleted`. A live cata
 
 ## Food eligibility and corrections
 
-The database owner explicitly approves individual category UUIDs. An active product whose own live category is approved is eligible. Approving a category applies to that category only. The approval covers eligible food observations across MONET accounts. Unknown or unmapped items are omitted. Purchase observations require a positive item quantity and a dated receipt in processed or needs-review status. Offers require a matched eligible product and use the existing MONET leaflet currency, EUR. Supply manual and imported leaflet prices in EUR.
+An administrator explicitly approves individual categories. An active product whose own live category is approved is eligible. Approve child categories individually. The approval covers eligible food observations across MONET accounts. Unknown or unmapped items are omitted. Purchase observations require a positive item quantity and a dated receipt in processed or needs-review status. Offers require a matched eligible product and use the existing MONET leaflet currency, EUR. Supply manual and imported leaflet prices in EUR.
 
 Reviewed corrections and remaps preserve the existing receipt line UUID and advance its version. During source reprocessing, MONET keeps the UUID when it can match the original evidence. Evidence that can no longer be matched produces a tombstone for the old UUID and a new observation under a new UUID.
 
@@ -47,9 +51,10 @@ Feed history is retained in this version. After restoring to a different databas
 
 ## Deployment and verification
 
-1. Run MONET migrations. In the MONET database, review the category UUIDs and insert the selected ones into `service_food_categories(category_id)` as the database owner. The allowlist starts empty. Delete the corresponding allowlist entry to withdraw a category.
-2. On an isolated instance using test data and HTTPS, set `DALI_FOOD_SERVICE_ENABLED=true`, restart the API, issue a service credential, and store it in DALI's secret store. Use supported MONET deployment settings and an administrator session to issue the token.
-3. Exercise the initial snapshot, retry of the same cursor, corrected purchase, tombstone, and credential revocation on the target MONET version before enabling live sync. When recovering from a backup, keep the restored instance isolated until you revoke its restored credentials and issue replacements, then re-bootstrap the client feeds.
-4. Set `DALI_FOOD_SERVICE_ENABLED=false` and restart the API to disable the service and its credential management routes.
+1. Run MONET migrations on an isolated instance using test data and HTTPS. Set `DALI_FOOD_SERVICE_ENABLED=true` and recreate the API container. Follow the [deployment guide](../../deploy/README.md) for the environment file used by your stack.
+2. Sign in as an administrator and open **Settings → System → DALI**. Review the categories and approve each food category you want to share. Use **Withdraw approval** to stop sharing a category. The initial allowlist is empty on a new database.
+3. Issue a named service credential for DALI and copy the token into DALI’s secret store before closing the dialog. MONET displays the token once. Rotation stops the old token immediately, so update DALI with the replacement. Revoke a credential when its client no longer needs access.
+4. Verify the initial snapshot, retry of the same cursor, corrected purchase, tombstone, and credential revocation on the target MONET version before starting live sync. When recovering from a backup, keep the restored instance isolated until you revoke its restored credentials and issue replacements, then re-bootstrap the client feeds.
+5. Set `DALI_FOOD_SERVICE_ENABLED=false` and recreate the API container to disable the food service and its management routes.
 
 The development API publishes the generated contract at `/api/v1/openapi.json`. CI checks the service routes and bearer scheme. Integration tests exercise the authorization boundary, response allowlists, and sync behavior.

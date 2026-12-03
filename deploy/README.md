@@ -58,7 +58,7 @@ ADMIN_PASSWORD=replace-with-a-12-char-bootstrap-password
 - Set `WEB_ORIGIN` to the exact browser origin (including scheme and non-standard port if any). With an HTTPS browser origin, keep `COOKIE_SECURE=true` even when the internal hop from your reverse proxy to MONET is HTTP.
 - Plain HTTP access (test data only) requires both `COOKIE_SECURE=false` and `ALLOW_INSECURE_HTTP=true` in `api.env`.
 - Optional AI environment keys (`OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `LOCAL_AI_API_KEY`) and `EKASA_DAILY_CAP` (default `200`) also live in `api.env`.
-- Set `DALI_FOOD_SERVICE_ENABLED=true` in `api.env` only when configuring the opt-in DALI integration. Follow the [food service deployment and verification steps](../docs/architecture/dali-readonly-service-contract.md#deployment-and-verification).
+- Set `DALI_FOOD_SERVICE_ENABLED=true` in `api.env` to enable the opt-in DALI integration. For `compose.yaml` or `monet.yaml`, set it in the Compose `.env` instead. Recreate the API container to apply the setting, then sign in as an administrator and open **Settings → System → DALI**. Verify the setup over HTTPS before starting live sync. [Food service deployment and verification](../docs/architecture/dali-readonly-service-contract.md#deployment-and-verification)
 
 ---
 
