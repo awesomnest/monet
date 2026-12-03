@@ -4,7 +4,17 @@ This file records changes to MONET. Its format follows [Keep a Changelog 1.1.0](
 
 ## [Unreleased]
 
-Builds from `main` use version `0.4.0` with the full commit SHA as build metadata.
+Builds from `main` use version `0.4.1` with the full commit SHA as build metadata.
+
+## [0.4.1] - 2026-12-03
+
+### Added
+
+- Add authenticated realtime WebSocket progress notifications (`/api/v1/inbox/ai-check/ws` and `GET /api/v1/inbox/ai-check/status`) for Inbox AI checks (`AiCheckRealtimeService`, `AiCheckSocketService`, `useAiCheckSocket`, and `AiCheckStatusPanel`), streaming live queued, processing, suggested, unmatched, retrying/rate-limited, rejected, and failed counts plus per-item outcomes into `InboxView` and `AiSettings`, automatically refreshing Inbox items silently in place and updating Vite dev proxy (`ws: true`) and `deploy/nginx-site.conf.example` WebSocket headers.
+- Add administrator DALI settings in English and Slovak for food category approval and service credential issuance, rotation, and revocation.
+- Add a default-off DALI food service API with scoped service credentials, food-only price observations, and resumable catalogue, purchase, and offer feeds.
+- Optional Groq AI provider (`GROQ` / `GROQ_API_KEY`, OpenAI-compatible `https://api.groq.com/openai/v1/chat/completions`) in Settings → AI, API configuration/Compose templates, and documentation, with `reasoning_effort` tuning for Groq reasoning models (`qwen3` / `gpt-oss`).
+- Auto-create and link bilingual AI-suggested categories (`categoryNameSk` / `categoryNameEn` + optional `parentCategoryName` within the 3-level limit) via `CategoriesService.findOrCreateFromAi` when approving suggestions in Inbox, bulk **Accept by confidence**, or receipt item classification; pass existing household categories in AI prompts so AI reuses existing categories first; and display suggested variants and new-category creation status in `ReceiptClassificationPanel.vue`.
 
 ### Changed
 
@@ -12,18 +22,6 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 - Enabled side-by-side multi-instance deployments in `monet.yaml` by deriving the Compose project name, volume/network prefixes, and all service `container_name` values from `${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}` and passing `NODE_ENV` through to the `api` container (`${NODE_ENV:-production}`); existing single-instance installs can set `COMPOSE_PROJECT_NAME=monet` to keep reusing `monet_*` volumes.
 - Added `--omv` mode (`--tag`, `--domain`, `--hostname`, `--output`) to `scripts/init-env.sh` to generate `monet.yaml` production `.env` files with `COOKIE_SECURE=true` and no local `127.0.0.1` connection URLs, and documented `MONET_IMAGE_TAG`, `API_IMAGE`, `WEB_IMAGE`, `WEB_ORIGIN`, and the `monet.yaml` `COOKIE_SECURE` requirement in `.env.example`, `README.md`, and `deploy/README.md`.
 - Switched published GHCR container package names from `ghcr.io/awesomnest/monet-api` and `ghcr.io/awesomnest/monet-web` to `ghcr.io/awesomnest/monet-app-api` and `ghcr.io/awesomnest/monet-app-web` across CI, release image tagging, `monet.yaml`, and `deploy/README.md` so the public repository uses dedicated packages without sharing legacy private builds.
-
-### Added
-
-- Add authenticated realtime WebSocket progress notifications (`/api/v1/inbox/ai-check/ws` and `GET /api/v1/inbox/ai-check/status`) for Inbox AI checks (`AiCheckRealtimeService`, `AiCheckSocketService`, `useAiCheckSocket`, and `AiCheckStatusPanel`), streaming live queued, processing, suggested, unmatched, retrying/rate-limited, rejected, and failed counts plus per-item outcomes into `InboxView` and `AiSettings`, automatically refreshing Inbox items silently in place and updating Vite dev proxy (`ws: true`) and `deploy/nginx-site.conf.example` WebSocket headers.
-- Add administrator DALI settings in English and Slovak for food category approval and service credential issuance, rotation, and revocation.
-- Add a default-off DALI food service API with scoped service credentials, food-only price observations, and resumable catalogue, purchase, and offer feeds.
-
-- Optional Groq AI provider (`GROQ` / `GROQ_API_KEY`, OpenAI-compatible `https://api.groq.com/openai/v1/chat/completions`) in Settings → AI, API configuration/Compose templates, and documentation, with `reasoning_effort` tuning for Groq reasoning models (`qwen3` / `gpt-oss`).
-- Auto-create and link bilingual AI-suggested categories (`categoryNameSk` / `categoryNameEn` + optional `parentCategoryName` within the 3-level limit) via `CategoriesService.findOrCreateFromAi` when approving suggestions in Inbox, bulk **Accept by confidence**, or receipt item classification; pass existing household categories in AI prompts so AI reuses existing categories first; and display suggested variants and new-category creation status in `ReceiptClassificationPanel.vue`.
-
-### Changed
-
 - Reduced AI API calls and token costs across `ai-provider.ts`, `ai-suggestions.service.ts`, `queue.service.ts`, and `inbox.service.ts`: set `reasoning_effort` (`none` for `gemini-2.5-flash*`, `low` for `gemini-2.5-pro`/`gemini-3*`), compacted batch requests by grouping items per merchant, normalized `rawName`/`merchantName` deduplication, reused existing open `AI_SUGGESTION`s and unique local `Product.name` matches with zero AI calls, added a 60s per-model `429` cooldown with immediate deferred `aiRetryAfter` backoff instead of rapid BullMQ retry loops, preserved product matches on variant-size collisions, and skipped sibling `AI_SUGGESTION`s already resolved in `minimumConfidence` bulk approvals.
 - Updated `README.md` and AI settings help text (`en.ts`, `sk.ts`) to note that existing household category names are sent alongside receipt item and merchant names.
 
@@ -154,7 +152,8 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 - Enforced joint account ownership and four access levels across ledger and receipt data, with private transfer destinations, redacted transfers, and audited administrator recovery.
 - Updated build and test dependencies flagged by the lockfile audit.
 
-[Unreleased]: https://github.com/awesomnest/monet/compare/0.4.0...HEAD
+[Unreleased]: https://github.com/awesomnest/monet/compare/0.4.1...HEAD
+[0.4.1]: https://github.com/awesomnest/monet/compare/0.4.0...0.4.1
 [0.4.0]: https://github.com/awesomnest/monet/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/awesomnest/monet/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/awesomnest/monet/releases/tag/0.2.0
