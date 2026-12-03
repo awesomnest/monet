@@ -19,22 +19,22 @@
     "format": "prettier --write --experimental-cli src/"
   },
   "dependencies": {
-    "@lucide/vue": "^1.80.0",
+    "@lucide/vue": "^1.84.0",
     "@tanstack/vue-table": "^8.21.3",
-    "barcode-detector": "^3.2.4",
+    "barcode-detector": "^3.2.5",
     "echarts": "^6.1.0",
     "pinia": "^4.0.3",
-    "reka-ui": "^2.11.0",
+    "reka-ui": "^2.12.0",
     "vue": "^3.5.46",
-    "vue-i18n": "^11.4.23",
+    "vue-i18n": "^11.4.24",
     "vue-router": "^5.5.3",
-    "zxing-wasm": "^3.1.7"
+    "zxing-wasm": "^3.1.8"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@tsconfig/node24": "^24.0.5",
     "@types/jsdom": "^30.0.0",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "@vitejs/plugin-vue": "^6.0.8",
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/eslint-plugin": "^1.6.27",
