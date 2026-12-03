@@ -27,6 +27,7 @@ Builds from `main` use version `0.4.0` with the full commit SHA as build metadat
 
 ### Fixed
 
+- Fixed receipt QR scans and photo uploads getting stuck in the offline outbox until a page refresh by ensuring `useOutboxStore.flush()` always clears `activeFlush` on early returns (such as an empty outbox at startup or failed offline reconnect), preventing concurrent `outbox.load()` calls from resetting actively syncing items, and keeping `useReceiptUpload` `photoChain` moving if queuing a photo fails unexpectedly.
 - Coerced common AI product unit aliases (`g`/`gr`/`ml`/`dl`/`cl`/`ks`/`pcs`) and numeric `sizeAmount` values into normalized `KG`/`L`/`PIECE` decimals in `classificationSchema` (`apps/api/src/ai/product-suggestion.ts`), clarified conversion rules in AI prompts (`apps/api/src/ai/ai-provider.ts`), accepted `null` `finish_reason` on complete responses, and preserved product suggestions when only `variant` cannot be parsed instead of dropping the whole item.
 
 ## [0.4.0] - 2026-12-01

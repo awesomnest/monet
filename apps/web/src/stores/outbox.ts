@@ -40,7 +40,20 @@ export const useOutboxStore = defineStore('outbox', () => {
   const loadedUserId = ref<string | null>(null)
   const listeners = new Set<(event: SyncedReceiptEvent) => void>()
 
-  let activeFlush: Promise<void> | null = null
+  let activeFlush: { id: symbol; promise: Promise<void> } | null = null
+  let activeLoad: { id: symbol; userId: string; promise: Promise<void> } | null = null
+
+  function isCurrentLoad(id: symbol): boolean {
+    return activeLoad === null || activeLoad.id === id
+  }
+
+  function clearLoad(id: symbol): void {
+    if (activeLoad?.id === id) activeLoad = null
+  }
+
+  function clearFlush(id: symbol): void {
+    if (activeFlush?.id === id) activeFlush = null
+  }
 
   const pendingCount = computed(() => items.value.length)
   const retryableCount = computed(() => items.value.filter((item) => item.status !== 'failed').length)
@@ -53,20 +66,37 @@ export const useOutboxStore = defineStore('outbox', () => {
 
   async function load(userId = auth.user?.id ?? null): Promise<void> {
     if (!userId) {
+      activeLoad = null
       items.value = []
       loadedUserId.value = null
       return
     }
-    const stored = await listOutboxReceipts(userId)
-    // Reset any stale 'syncing' state left behind by an interrupted tab close.
-    const normalized = stored.map((item) => (item.status === 'syncing' ? { ...item, status: 'pending' as const } : item))
-    for (const item of normalized) {
-      if (stored.some((orig) => orig.id === item.id && orig.status === 'syncing')) {
-        await updateOutboxReceipt(item)
+    if (activeFlush && loadedUserId.value === userId) return
+    if (activeLoad?.userId === userId) return activeLoad.promise
+
+    const id = Symbol()
+    let loadFinished = false
+    const promise = (async () => {
+      try {
+        const stored = await listOutboxReceipts(userId)
+        // Reset any stale 'syncing' state left behind by an interrupted tab close.
+        const normalized = stored.map((item) => (item.status === 'syncing' ? { ...item, status: 'pending' as const } : item))
+        for (const item of normalized) {
+          if (stored.some((orig) => orig.id === item.id && orig.status === 'syncing')) {
+            await updateOutboxReceipt(item)
+          }
+        }
+        if (!isCurrentLoad(id)) return
+        items.value = normalized
+        loadedUserId.value = userId
+      } finally {
+        loadFinished = true
+        clearLoad(id)
       }
-    }
-    items.value = normalized
-    loadedUserId.value = userId
+    })()
+
+    if (!loadFinished) activeLoad = { id, userId, promise }
+    return promise
   }
 
   async function enqueue(
@@ -117,22 +147,24 @@ export const useOutboxStore = defineStore('outbox', () => {
   }
 
   async function flush(): Promise<void> {
-    if (activeFlush) return activeFlush
+    if (activeFlush) return activeFlush.promise
     const userId = auth.user?.id
     if (!userId) return
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return
 
-    activeFlush = (async () => {
-      if (loadedUserId.value !== userId) await load(userId)
-      if (!items.value.some((item) => item.status === 'pending')) return
-
-      if (auth.offlineMode) {
-        const status = await auth.reconnect()
-        if (status !== 'ok') return
-      }
-
-      syncing.value = true
+    const id = Symbol()
+    let flushFinished = false
+    const promise = (async () => {
       try {
+        if (loadedUserId.value !== userId) await load(userId)
+        if (!items.value.some((item) => item.status === 'pending')) return
+
+        if (auth.offlineMode) {
+          const status = await auth.reconnect()
+          if (status !== 'ok') return
+        }
+
+        syncing.value = true
         // Re-read pending items sequentially so newly queued items during a flush are sent too.
         for (;;) {
           const next = items.value.find((item) => item.status === 'pending' && item.userId === userId)
@@ -193,12 +225,14 @@ export const useOutboxStore = defineStore('outbox', () => {
           }
         }
       } finally {
+        flushFinished = true
         syncing.value = false
-        activeFlush = null
+        clearFlush(id)
       }
     })()
 
-    return activeFlush
+    if (!flushFinished) activeFlush = { id, promise }
+    return promise
   }
 
   async function retryItem(id: string): Promise<void> {
