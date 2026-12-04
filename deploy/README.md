@@ -106,7 +106,7 @@ python3 deploy/render-compose.py truenas .env.deploy /mnt/tank/apps/monet/config
 ### Upgrading a TrueNAS app
 
 1. Ensure encrypted backups and the backup passphrase are configured before upgrading a populated database.
-2. Update `API_IMAGE_REF` and `WEB_IMAGE_REF` in `.env.deploy` while keeping the app name, dataset paths, env directory, and datastore image family unchanged.
+2. After the release images are published, pin both `API_IMAGE_REF` and `WEB_IMAGE_REF` in `.env.deploy` to the same release tag (for example, `:0.4.1`). The renderer uses these references for the TrueNAS image change. Keep the existing app name, dataset paths, env directory, and datastore image family.
 3. Render and verify against your saved manifest:
    ```bash
    python3 deploy/render-compose.py truenas .env.deploy /mnt/tank/apps/monet/config \
@@ -168,9 +168,13 @@ JWT_SECRET=replace-with-at-least-32-random-characters
 # Bootstrap credentials for first login on an empty database (remove after setup).
 ADMIN_EMAIL=admin@example.invalid
 ADMIN_PASSWORD=replace-with-a-12-char-bootstrap-password
+
+# --- Encrypted backups (required for schema upgrades; see deploy/backup-restore.md) ---
+# At least 16 characters (e.g. `openssl rand -hex 32`). Used when no mounted passphrase file is present.
+BACKUP_PASSPHRASE=replace-with-at-least-16-random-characters
 ```
 
-- **Running multiple instances on one host:** `monet.yaml` derives its project, volume, network, and container prefix from `${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}`. Setting `NODE_ENV=production` on one stack and `NODE_ENV=development` on a second stack automatically isolates their containers and volumes (`monet_production_*` vs `monet_development_*`) without requiring `COMPOSE_PROJECT_NAME`. Set `COMPOSE_PROJECT_NAME` (or pass `-p <name>`) for additional custom instances, or set `COMPOSE_PROJECT_NAME=monet` to keep reusing existing `monet_*` volumes. Give each instance its own `MONET_DOMAIN`, `TS_HOSTNAME`, `TS_AUTHKEY`, credentials, and (if configured) `BACKUP_HOST_DIR` / `BACKUP_SECRETS_DIR` / `BACKUP_RCLONE_REMOTE`. Note that `NODE_ENV` is also passed to the `api` container (`development` enables Swagger/OpenAPI and relaxes the production `COOKIE_SECURE` check).
+- **Running multiple instances on one host:** `monet.yaml` derives its project, volume, network, and container prefix from `${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}`. Setting `NODE_ENV=production` on one stack and `NODE_ENV=development` on a second stack automatically isolates their containers and volumes (`monet_production_*` vs `monet_development_*`) without requiring `COMPOSE_PROJECT_NAME`. Set `COMPOSE_PROJECT_NAME` (or pass `-p <name>`) for additional custom instances, or set `COMPOSE_PROJECT_NAME=monet` to keep reusing existing `monet_*` volumes. Give each instance its own `MONET_DOMAIN`, `TS_HOSTNAME`, `TS_AUTHKEY`, credentials, `BACKUP_PASSPHRASE`, and (if configured) `BACKUP_HOST_DIR` / `BACKUP_SECRETS_DIR` / `BACKUP_RCLONE_REMOTE`. Note that `NODE_ENV` is also passed to the `api` container (`development` enables Swagger/OpenAPI and relaxes the production `COOKIE_SECURE` check).
 - **Standalone Caddy:** If you run Caddy outside `monet.yaml`, use [`deploy/Caddyfile`](Caddyfile) and export `MONET_DOMAIN` in Caddy's environment (Caddy reads `{$MONET_DOMAIN}` directly).
 - **Backward compatibility:** If `MONET_DOMAIN` is unset and `TS_TAILNET` is set, `monet.yaml` automatically falls back to `${TS_HOSTNAME:-monet}.${TS_TAILNET}`.
 - **Memory budget:** Running services in `monet.yaml` are capped at **1,344 MiB** combined (PostgreSQL `shared_buffers=128MB` / `max_connections=50`; Redis `maxmemory 96mb` with `noeviction` inside a 128 MiB cap; `migrate` uses 256 MiB while running). Measure real usage with (replace `monet_production` with your stack prefix if customized):

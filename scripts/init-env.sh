@@ -82,6 +82,7 @@ app_pw=$(rand 16)
 redis_pw=$(rand 16)
 jwt=$(rand 32)
 admin_pw=$(rand 12)
+backup_passphrase=$(rand 32)
 
 umask 077
 if [ "$mode" = "local" ]; then
@@ -132,7 +133,9 @@ JWT_SECRET=${jwt}
 ADMIN_EMAIL=admin@example.invalid
 ADMIN_PASSWORD=${admin_pw}
 
-# --- Optional: Encrypted backups (see deploy/backup-restore.md) ---
+# --- Encrypted backups (required for schema upgrades; see deploy/backup-restore.md) ---
+# Used when no mounted BACKUP_PASSPHRASE_FILE is present. Store an offline copy.
+BACKUP_PASSPHRASE=${backup_passphrase}
 # BACKUP_HOST_DIR=/srv/monet/backups
 # BACKUP_SECRETS_DIR=/etc/monet/backup-secrets
 # BACKUP_RCLONE_REMOTE=monet-drive:Monet Backups

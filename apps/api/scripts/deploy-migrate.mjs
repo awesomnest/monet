@@ -3,11 +3,11 @@ import { readdir } from 'node:fs/promises';
 import pg from 'pg';
 import { backupId } from './dist/backup/backup-files.js';
 import { backupDatabase, databaseName } from './dist/backup/database-tools.js';
-import { readSecret } from './dist/backup/tools.js';
+import { readSecretWithFallback } from './dist/backup/tools.js';
 
 const {
   APP_DB_PASSWORD, MIGRATE_DATABASE_URL, POSTGRES_ADMIN_URL,
-  BACKUP_DIR, BACKUP_PASSPHRASE_FILE, BACKUP_RCLONE_REMOTE,
+  BACKUP_DIR, BACKUP_PASSPHRASE, BACKUP_PASSPHRASE_FILE, BACKUP_RCLONE_REMOTE,
 } = process.env;
 if (!APP_DB_PASSWORD || !MIGRATE_DATABASE_URL || !POSTGRES_ADMIN_URL) {
   throw new Error('Set APP_DB_PASSWORD, MIGRATE_DATABASE_URL, and POSTGRES_ADMIN_URL for migrations');
@@ -33,7 +33,9 @@ async function backupBeforeMigration(client) {
   }
   try {
     if (!BACKUP_DIR) throw new Error('BACKUP_STORAGE_FAILED');
-    const passphrase = await readSecret(BACKUP_PASSPHRASE_FILE, 'BACKUP_PASSPHRASE_UNAVAILABLE', 16);
+    const passphrase = await readSecretWithFallback(
+      BACKUP_PASSPHRASE_FILE, BACKUP_PASSPHRASE, 'BACKUP_PASSPHRASE_UNAVAILABLE', 16,
+    );
     const createdAt = new Date();
     const id = backupId('UPGRADE', createdAt);
     const backup = await backupDatabase({
@@ -44,7 +46,10 @@ async function backupBeforeMigration(client) {
     return { id, createdAt, ...backup };
   } catch (error) {
     const reason = /^BACKUP_[A-Z_]+$/.test(error?.message) ? error.message : 'BACKUP_STORAGE_FAILED';
-    throw new Error(`Pre-migration backup failed (${reason}). Migration stopped.`);
+    const hint = reason === 'BACKUP_PASSPHRASE_UNAVAILABLE'
+      ? ' Set BACKUP_PASSPHRASE in .env or mount a readable passphrase file at BACKUP_PASSPHRASE_FILE.'
+      : '';
+    throw new Error(`Pre-migration backup failed (${reason}). Migration stopped.${hint}`);
   }
 }
 

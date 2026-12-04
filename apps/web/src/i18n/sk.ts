@@ -1552,7 +1552,7 @@ export default {
     recovery: 'Obnova',
     actions: 'Akcie',
     expired: 'Súbor je nedostupný',
-    setup: 'Pre denné a ručné zálohy nastavte na serveri súbor s heslom k zálohám.',
+    setup: 'Pre denné a ručné zálohy nastavte na serveri heslo k zálohám (BACKUP_PASSPHRASE alebo súbor s heslom).',
     setupRestore: 'Ak chcete spustiť obnovu z nastavení, pripravte na serveri prázdnu databázu na obnovu.',
     keepPassphrase: 'Heslo si uložte aj mimo servera. Bez neho zálohy neobnovíte.',
     backupQueued: 'Záloha bola zaradená do frontu.',
@@ -1563,7 +1563,7 @@ export default {
     kind: { DAILY: 'Denná', MANUAL: 'Ručná', UPGRADE: 'Pred aktualizáciou' },
     status: { DISABLED: 'Vypnuté', PENDING: 'Čaká na spracovanie', VERIFIED: 'Overené', FAILED: 'Zlyhalo', RETRYING: 'Opakuje sa' },
     errors: {
-      BACKUP_PASSPHRASE_UNAVAILABLE: 'Súbor s heslom chýba, nedá sa prečítať alebo je heslo príliš krátke.',
+      BACKUP_PASSPHRASE_UNAVAILABLE: 'Heslo k zálohám chýba, nedá sa prečítať alebo je príliš krátke.',
       BACKUP_INVALID_ARCHIVE: 'Súbor nie je zálohou aplikácie Monet.',
       BACKUP_AUTH_FAILED: 'Heslo je nesprávne alebo je záloha poškodená.',
       BACKUP_CHECKSUM_MISMATCH: 'Kontrolný súčet databázovej zálohy nesedí.',

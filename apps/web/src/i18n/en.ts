@@ -1552,7 +1552,7 @@ export default {
     recovery: 'Restore',
     actions: 'Actions',
     expired: 'File unavailable',
-    setup: 'Set up the backup passphrase file on the server to enable daily and manual backups.',
+    setup: 'Set up the backup passphrase on the server (BACKUP_PASSPHRASE or the passphrase file) to enable daily and manual backups.',
     setupRestore: 'Configure an empty recovery database on the server to restore from Settings.',
     keepPassphrase: 'Keep an offline copy of the passphrase. Your backups cannot be recovered if you lose it.',
     backupQueued: 'Backup queued.',
@@ -1563,7 +1563,7 @@ export default {
     kind: { DAILY: 'Daily', MANUAL: 'Manual', UPGRADE: 'Before upgrade' },
     status: { DISABLED: 'Disabled', PENDING: 'Pending', VERIFIED: 'Verified', FAILED: 'Failed', RETRYING: 'Retrying' },
     errors: {
-      BACKUP_PASSPHRASE_UNAVAILABLE: 'The passphrase file is missing, unreadable or too short.',
+      BACKUP_PASSPHRASE_UNAVAILABLE: 'The backup passphrase is missing, unreadable or too short.',
       BACKUP_INVALID_ARCHIVE: 'The file is not a Monet backup archive.',
       BACKUP_AUTH_FAILED: 'The passphrase is incorrect or the archive is corrupted.',
       BACKUP_CHECKSUM_MISMATCH: 'The dump checksum did not match the archive.',
