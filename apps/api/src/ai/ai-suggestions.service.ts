@@ -179,7 +179,10 @@ export class AiSuggestionsService {
       else groups.set(key, [item]);
     }
     const grouped = [...groups.values()];
-    const promptCategories = await this.promptCategories();
+    const [promptCategories, promptProducts] = await Promise.all([
+      this.promptCategories(),
+      this.promptProducts(),
+    ]);
 
     for (let offset = 0; offset < grouped.length; offset += active.batchSize) {
       const chunk = grouped.slice(offset, offset + active.batchSize);
@@ -214,7 +217,13 @@ export class AiSuggestionsService {
       }));
       let classifications: (ProductClassification | null)[];
       try {
-        classifications = await classifyProductsBatch(active.connection, uniqueInputs, signal, promptCategories);
+        classifications = await classifyProductsBatch(
+          active.connection,
+          uniqueInputs,
+          signal,
+          promptCategories,
+          promptProducts,
+        );
         if (signal.aborted) throw new AiProviderError('AI_TIMEOUT');
       } catch (error) {
         const remainingGroups = [...needsAi.map(({ group }) => group), ...grouped.slice(offset + active.batchSize)];
@@ -262,6 +271,16 @@ export class AiSuggestionsService {
       nameEn: row.nameEn,
       parentName: row.parentId ? (byId.get(row.parentId)?.nameSk ?? null) : null,
     }));
+  }
+
+  private async promptProducts(): Promise<string[]> {
+    const rows = await this.prisma.product.findMany({
+      where: { isActive: true },
+      select: { name: true },
+      orderBy: [{ name: 'asc' }],
+      take: 150,
+    });
+    return rows.map((row) => row.name);
   }
 
   private async localSuggestionsForChunk(

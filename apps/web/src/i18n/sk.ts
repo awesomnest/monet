@@ -1491,7 +1491,7 @@ export default {
     serviceStatus: 'Stav pripravenosti služby',
     refresh: 'Obnoviť',
     aiSettings: {
-      help: 'Po zapnutí Monet posiela názvy neznámych položiek z dokladov, názvy obchodníkov a existujúcich kategórií, aj pri otvorených položkách v Schránke. Návrhy skontrolujete v Schránke.',
+      help: 'Po zapnutí Monet posiela názvy neznámych položiek z dokladov, názvy obchodníkov a existujúcich kategórií a produktov, aj pri otvorených položkách v Schránke. Návrhy skontrolujete v Schránke.',
       provider: 'Poskytovateľ',
       providers: { OFF: 'Vypnuté', OPENAI: 'OpenAI', AZURE_OPENAI: 'Azure OpenAI', GEMINI: 'Gemini', GROQ: 'Groq', LOCAL: 'Lokálny' },
       model: 'Model (alebo záložné modely oddelené čiarkou)',

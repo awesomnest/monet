@@ -1491,7 +1491,7 @@ export default {
     serviceStatus: 'Service readiness',
     refresh: 'Refresh',
     aiSettings: {
-      help: 'When enabled, Monet sends receipt item names, merchant names, and existing category names for unknown products, including open Inbox items. Review suggestions in the Inbox.',
+      help: 'When enabled, Monet sends receipt item names, merchant names, and existing category and product names for unknown products, including open Inbox items. Review suggestions in the Inbox.',
       provider: 'Provider',
       providers: { OFF: 'Off', OPENAI: 'OpenAI', AZURE_OPENAI: 'Azure OpenAI', GEMINI: 'Gemini', GROQ: 'Groq', LOCAL: 'Local' },
       model: 'Model (or comma-separated fallback models)',
