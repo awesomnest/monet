@@ -583,6 +583,7 @@ describe('AI provider response', () => {
     expect(prompts[0]).toContain('canonical general product name');
     expect(prompts[0]).toContain('HELLO JAHODA 100 g');
     expect(prompts[0]).toContain('Root > Subcategory');
+    expect(prompts[0]).toContain('never assume a shop sells only one category');
     expect(results).toEqual([
       {
         productName: 'Syr',
@@ -605,5 +606,65 @@ describe('AI provider response', () => {
         confidence: 0.91,
       },
     ]);
+  });
+
+  it('sends response_format json_object on batch calls and falls back cleanly on HTTP 400', async () => {
+    const requestBodies: Array<{ response_format?: { type: string } }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { response_format?: { type: string } };
+      requestBodies.push(body);
+      if (body.response_format) {
+        return new Response('response_format unsupported', { status: 400 });
+      }
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify([
+              {
+                index: 0,
+                classification: {
+                  productName: 'Kečup',
+                  categoryName: 'Omáčky a dochucovadlá',
+                  categoryNameSk: null,
+                  categoryNameEn: null,
+                  parentCategoryName: null,
+                  defaultUnit: 'KG',
+                  variant: { name: 'Jemný', sizeAmount: '0.5', sizeUnit: 'KG' },
+                  confidence: 0.9,
+                },
+              },
+              {
+                index: 1,
+                classification: {
+                  productName: 'Mlieko',
+                  categoryName: 'Mlieko a smotana',
+                  categoryNameSk: null,
+                  categoryNameEn: null,
+                  parentCategoryName: null,
+                  defaultUnit: 'L',
+                  variant: { name: '1L', sizeAmount: '1', sizeUnit: 'L' },
+                  confidence: 0.95,
+                },
+              },
+            ]),
+          },
+        }],
+      });
+    }));
+
+    const out = await classifyProductsBatch(
+      connection,
+      [
+        { rawName: 'KEČUP JEMNÝ', merchantName: 'Tesco' },
+        { rawName: 'MLIEKO 1L', merchantName: 'Tesco' },
+      ],
+      new AbortController().signal,
+    );
+
+    expect(requestBodies).toHaveLength(2);
+    expect(requestBodies[0]!.response_format).toEqual({ type: 'json_object' });
+    expect(requestBodies[1]!.response_format).toBeUndefined();
+    expect(out[0]?.productName).toBe('Kečup');
+    expect(out[1]?.productName).toBe('Mlieko');
   });
 });

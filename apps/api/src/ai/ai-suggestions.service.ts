@@ -5,7 +5,7 @@ import { AppConfig } from '../config/app-config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { InboxService } from '../inbox/inbox.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
-import { normalizeName } from '../products/item-mappings.service.js';
+import { normalizeComparable, normalizeName } from '../products/item-mappings.service.js';
 import { ReceiptsService } from '../receipts/receipts.service.js';
 import { sizeFromName } from '../receipts/units.js';
 import { AiCheckRealtimeService, type AiCheckItemSeed } from './ai-check-realtime.service.js';
@@ -129,25 +129,68 @@ export class AiSuggestionsService {
     return { revision: active.revision, batches };
   }
 
-  async resetPendingForManualCheck(): Promise<number> {
+  async resetPendingForManualCheck(includeOpenSuggestions = false): Promise<number> {
     const nowIso = new Date().toISOString();
     const payload = JSON.stringify({ aiRetryAfter: nowIso });
-    return this.prisma.$executeRaw`
-      UPDATE inbox_items AS item
-      SET payload = ${payload}::jsonb
-      FROM receipt_items AS line
-      WHERE line.id = item.entity_id
-        AND item.type = 'UNKNOWN_PRODUCT'
-        AND item.status = 'OPEN'
-        AND item.entity_type = 'RECEIPT_ITEM'
-        AND line.kind = 'ITEM'
-        AND line.product_id IS NULL
-        AND btrim(line.raw_name) <> ''
-        AND NOT EXISTS (
-          SELECT 1 FROM inbox_items AS suggestion
-          WHERE suggestion.type = 'AI_SUGGESTION' AND suggestion.entity_id = item.entity_id
-        )
-    `;
+    return this.prisma.$transaction(async (tx) => {
+      if (includeOpenSuggestions) {
+        const reopened = await tx.$queryRaw<{ entityId: string }[]>`
+          SELECT suggestion.entity_id AS "entityId"
+          FROM inbox_items AS suggestion
+            JOIN receipt_items AS line ON line.id = suggestion.entity_id
+          WHERE suggestion.type = 'AI_SUGGESTION'
+            AND suggestion.status = 'OPEN'
+            AND suggestion.entity_type = 'RECEIPT_ITEM'
+            AND line.kind = 'ITEM'
+            AND line.product_id IS NULL
+            AND btrim(line.raw_name) <> ''
+        `;
+        if (reopened.length) {
+          const entityIds = reopened.map((row) => row.entityId);
+          await tx.inboxItem.deleteMany({
+            where: {
+              type: 'AI_SUGGESTION',
+              status: 'OPEN',
+              entityType: 'RECEIPT_ITEM',
+              entityId: { in: entityIds },
+            },
+          });
+          await tx.inboxItem.createMany({
+            data: entityIds.map((entityId) => ({
+              type: 'UNKNOWN_PRODUCT',
+              entityType: 'RECEIPT_ITEM',
+              entityId,
+              payload: { aiRetryAfter: nowIso },
+            })),
+            skipDuplicates: true,
+          });
+          await tx.inboxItem.updateMany({
+            where: {
+              type: 'UNKNOWN_PRODUCT',
+              entityType: 'RECEIPT_ITEM',
+              entityId: { in: entityIds },
+            },
+            data: { status: 'OPEN', resolvedAt: null, resolvedBy: null, payload: { aiRetryAfter: nowIso } },
+          });
+        }
+      }
+      return tx.$executeRaw`
+        UPDATE inbox_items AS item
+        SET payload = ${payload}::jsonb
+        FROM receipt_items AS line
+        WHERE line.id = item.entity_id
+          AND item.type = 'UNKNOWN_PRODUCT'
+          AND item.status = 'OPEN'
+          AND item.entity_type = 'RECEIPT_ITEM'
+          AND line.kind = 'ITEM'
+          AND line.product_id IS NULL
+          AND btrim(line.raw_name) <> ''
+          AND NOT EXISTS (
+            SELECT 1 FROM inbox_items AS suggestion
+            WHERE suggestion.type = 'AI_SUGGESTION' AND suggestion.entity_id = item.entity_id
+          )
+      `;
+    });
   }
 
   async process(id: string, revision: string, signal: AbortSignal, retry: boolean) {
@@ -182,7 +225,7 @@ export class AiSuggestionsService {
     const grouped = [...groups.values()];
     const [promptCategories, promptProducts] = await Promise.all([
       this.promptCategories(),
-      this.promptProducts(),
+      this.promptProducts(grouped.map((group) => group[0]!.rawName)),
     ]);
 
     for (let offset = 0; offset < grouped.length; offset += active.batchSize) {
@@ -287,14 +330,37 @@ export class AiSuggestionsService {
     }));
   }
 
-  private async promptProducts(): Promise<string[]> {
+  private async promptProducts(batchRawNames: string[] = []): Promise<string[]> {
     const rows = await this.prisma.product.findMany({
       where: { isActive: true },
-      select: { name: true },
-      orderBy: [{ name: 'asc' }],
-      take: 150,
+      select: { name: true, updatedAt: true, _count: { select: { receiptItems: true } } },
+      orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }],
+      take: 500,
     });
-    return rows.map((row) => row.name);
+    const queryTokens = new Set(
+      batchRawNames
+        .flatMap((raw) => normalizeComparable(raw).split(/[^a-z0-9]+/))
+        .filter((token) => token.length >= 3),
+    );
+    const ranked = rows.map((row) => {
+      const productTokens = normalizeComparable(row.name)
+        .split(/[^a-z0-9]+/)
+        .filter((token) => token.length >= 3);
+      const overlap = productTokens.reduce((hits, token) => hits + (queryTokens.has(token) ? 1 : 0), 0);
+      return {
+        name: row.name,
+        overlap,
+        usage: row._count.receiptItems,
+        updatedAt: row.updatedAt.getTime(),
+      };
+    });
+    ranked.sort((a, b) =>
+      (b.overlap - a.overlap)
+      || (b.usage - a.usage)
+      || (b.updatedAt - a.updatedAt)
+      || a.name.localeCompare(b.name),
+    );
+    return ranked.slice(0, 150).map((row) => row.name);
   }
 
   private async localSuggestionsForChunk(
@@ -497,9 +563,14 @@ export class AiSuggestionsService {
     const [product] = products;
     if (product) {
       if (!variant) return { suggestion: { confidence, productId: product.id }, productName: product.name };
-      const known = await tx.productVariant.findUnique({
-        where: { productId_name: { productId: product.id, name: variant.name } },
+      const targetNorm = normalizeComparable(variant.name);
+      const existingVariants = await tx.productVariant.findMany({
+        where: { productId: product.id },
+        select: { id: true, name: true, sizeAmount: true, sizeUnit: true },
       });
+      const known =
+        existingVariants.find((entry) => entry.name === variant.name)
+        ?? existingVariants.find((entry) => normalizeComparable(entry.name) === targetNorm);
       if (!known) return { suggestion: { confidence, productId: product.id, variant }, productName: product.name };
       return known.sizeUnit === variant.sizeUnit && known.sizeAmount.equals(variant.sizeAmount.replace(',', '.'))
         ? { suggestion: { confidence, productId: product.id, productVariantId: known.id }, productName: product.name }

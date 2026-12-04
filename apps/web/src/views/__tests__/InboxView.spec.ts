@@ -169,4 +169,25 @@ describe('InboxView realtime AI check', () => {
 
     wrapper.unmount()
   })
+
+  it('triggers a refresh of open AI suggestions with includeOpenSuggestions: true', async () => {
+    apiMock.mockResolvedValueOnce(inboxPage({ unknown: 0, suggested: 4 }))
+
+    const wrapper = mount(InboxView, {
+      global: {
+        plugins: [i18n],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+
+    apiMock.mockResolvedValueOnce({ queued: 4, runId: 'run-2' })
+    apiMock.mockResolvedValueOnce(inboxPage({ unknown: 4, suggested: 0 }))
+    const refreshBtn = wrapper.findAll('button').find((button) => button.text().includes('Refresh open AI suggestions'))!
+    await refreshBtn.trigger('click')
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenCalledWith('POST', '/inbox/ai-check', { includeOpenSuggestions: true })
+    wrapper.unmount()
+  })
 })

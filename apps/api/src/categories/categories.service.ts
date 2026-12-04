@@ -149,6 +149,165 @@ export class CategoriesService {
     });
   }
 
+  async mergePreview(id: string) {
+    const source = await this.prisma.category.findUnique({
+      where: { id, deletedAt: null },
+      select: {
+        id: true,
+        _count: {
+          select: {
+            products: true,
+            transactions: { where: { deletedAt: null } },
+            children: { where: { deletedAt: null } },
+          },
+        },
+      },
+    });
+    if (!source) throw new NotFoundException('SOURCE_CATEGORY_NOT_FOUND');
+    return {
+      productCount: source._count.products,
+      transactionCount: source._count.transactions,
+      childCount: source._count.children,
+    };
+  }
+
+  async merge(sourceId: string, targetId: string, actorId: string) {
+    const normalizedSource = sourceId.toLowerCase();
+    const normalizedTarget = targetId.toLowerCase();
+    if (normalizedSource === normalizedTarget) {
+      throw new BadRequestException({
+        error: 'CANNOT_MERGE_CATEGORY_INTO_ITSELF',
+        message: 'Choose a different target category',
+      });
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockTree(tx);
+      const rows = await tx.category.findMany({
+        where: { deletedAt: null },
+        select: { id: true, nameSk: true, nameEn: true, parentId: true, deletedAt: true, updatedAt: true },
+      });
+      const source = rows.find((row) => row.id === normalizedSource);
+      if (!source) throw new NotFoundException('SOURCE_CATEGORY_NOT_FOUND');
+      const target = rows.find((row) => row.id === normalizedTarget);
+      if (!target) throw new NotFoundException('TARGET_CATEGORY_NOT_FOUND');
+
+      const parents = new Map(rows.map((row) => [row.id, row.parentId]));
+      const seen = new Set<string>();
+      let ancestor: string | null = target.id;
+      let targetDepth = 0;
+      while (ancestor !== null) {
+        if (ancestor === source.id || seen.has(ancestor)) {
+          throw new ConflictException({
+            error: 'CATEGORY_CYCLE',
+            message: 'Category parent would create a cycle',
+          });
+        }
+        seen.add(ancestor);
+        targetDepth++;
+        ancestor = parents.get(ancestor) ?? null;
+      }
+
+      let childHeight = 0;
+      let level = new Set(rows.filter((row) => row.parentId === source.id).map((row) => row.id));
+      while (level.size) {
+        childHeight++;
+        if (targetDepth + childHeight > MAX_DEPTH) {
+          throw new BadRequestException({
+            error: 'CATEGORY_DEPTH_EXCEEDED',
+            message: 'Categories may have at most three levels',
+          });
+        }
+        level = new Set(
+          rows
+            .filter((row) => row.parentId && level.has(row.parentId))
+            .map((row) => row.id),
+        );
+      }
+
+      await tx.category.updateMany({
+        where: { parentId: source.id, deletedAt: null },
+        data: { parentId: target.id },
+      });
+      await tx.product.updateMany({
+        where: { categoryId: source.id },
+        data: { categoryId: target.id },
+      });
+      await tx.transaction.updateMany({
+        where: { categoryId: source.id },
+        data: { categoryId: target.id },
+      });
+      await tx.transactionTemplate.updateMany({
+        where: { categoryId: source.id },
+        data: { categoryId: target.id },
+      });
+
+      const sourceBudgets = await tx.categoryBudget.findMany({ where: { categoryId: source.id } });
+      for (const budget of sourceBudgets) {
+        if (budget.deletedAt !== null) {
+          await tx.categoryBudget.update({ where: { id: budget.id }, data: { categoryId: target.id } });
+          continue;
+        }
+        const duplicate = await tx.categoryBudget.findFirst({
+          where: {
+            categoryId: target.id,
+            cadence: budget.cadence,
+            isRecurring: budget.isRecurring,
+            startsOn: budget.startsOn,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          await tx.categoryBudget.update({ where: { id: budget.id }, data: { deletedAt: new Date() } });
+        } else {
+          await tx.categoryBudget.update({ where: { id: budget.id }, data: { categoryId: target.id } });
+        }
+      }
+
+      const sourceRules = await tx.priceAlertRule.findMany({ where: { categoryId: source.id } });
+      for (const rule of sourceRules) {
+        if (rule.deletedAt !== null) {
+          await tx.priceAlertRule.update({ where: { id: rule.id }, data: { categoryId: target.id } });
+          continue;
+        }
+        const duplicate = await tx.priceAlertRule.findFirst({
+          where: {
+            categoryId: target.id,
+            kind: rule.kind,
+            unit: rule.unit,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          await tx.priceAlertRule.update({ where: { id: rule.id }, data: { deletedAt: new Date() } });
+        } else {
+          await tx.priceAlertRule.update({ where: { id: rule.id }, data: { categoryId: target.id } });
+        }
+      }
+
+      await tx.category.update({
+        where: { id: source.id },
+        data: { deletedAt: new Date() },
+      });
+
+      await this.audit.record(
+        {
+          actorId,
+          entityType: 'category',
+          entityId: target.id,
+          action: 'category.merge',
+          before: { sourceId: source.id },
+          after: { targetId: target.id },
+        },
+        tx,
+      );
+
+      return { success: true };
+    });
+  }
+
   /** A new assignment must see an active category through the caller's commit. */
   async requireActive(tx: Prisma.TransactionClient, id: string): Promise<void> {
     const rows = await tx.$queryRaw<{ id: string }[]>`

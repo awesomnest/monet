@@ -305,6 +305,30 @@ describe('MONET API phase 1 (integration)', () => {
       expect(deletion.before).toMatchObject({ deleted: false });
       expect(deletion.after).toMatchObject({ deleted: true });
     });
+
+    it('merges categories with preview, moves products/transactions/children, and soft-deletes source', async () => {
+      const { body: source } = await as(adult).post('/categories').send({ nameSk: 'Zdrojová', nameEn: 'Source Cat' }).expect(201);
+      const { body: target } = await as(adult).post('/categories').send({ nameSk: 'Cieľová', nameEn: 'Target Cat' }).expect(201);
+      const { body: childCat } = await as(adult).post('/categories').send({ nameSk: 'Dcérska', nameEn: 'Child Cat', parentId: source.id }).expect(201);
+      const account = await newAccount('Merge category account');
+      await as(adult).post('/transactions/expense').send({
+        accountId: account.id, amount: '4.50', currency: 'EUR', occurredOn: '2026-02-02', categoryId: source.id,
+      }).expect(201);
+      const { body: product } = await as(adult).post('/products').send({ name: `Merge product ${RUN}`, categoryId: source.id }).expect(201);
+
+      const preview = await as(adult).get(`/categories/${source.id}/merge-preview`).expect(200);
+      expect(preview.body).toEqual({ productCount: 1, transactionCount: 1, childCount: 1 });
+
+      await as(adult).post(`/categories/${source.id}/merge`).send({ targetCategoryId: childCat.id }).expect(409);
+      await as(adult).post(`/categories/${source.id}/merge`).send({ targetCategoryId: target.id }).expect(200);
+
+      const active = await as(adult).get('/categories?includeDeleted=false').expect(200);
+      expect(active.body).not.toContainEqual(expect.objectContaining({ id: source.id }));
+      expect(active.body).toContainEqual(expect.objectContaining({ id: childCat.id, parentId: target.id }));
+      expect((await as(adult).get(`/products/${product.id}`).expect(200)).body.categoryId).toBe(target.id);
+      const txList = await as(adult).get(`/transactions?categoryId=${target.id}`).expect(200);
+      expect(txList.body.items).toHaveLength(1);
+    });
   });
 
   describe('accounts', () => {

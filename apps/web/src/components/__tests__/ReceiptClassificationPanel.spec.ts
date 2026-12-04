@@ -70,3 +70,59 @@ it('shows suggested variant and indicates when an unmapped category will be crea
     wrapper.unmount()
   }
 })
+
+it('pre-fills and submits an inline new variant when editing a suggestion or classifying manually', async () => {
+  api.mockImplementation((method, path) => {
+    if (method === 'GET' && path.startsWith('/receipt-items/')) {
+      return Promise.resolve({
+        revision: 'rev-1', rawName: 'KRALOVSKY SYR 250G', shop: 'Lidl', quantity: '1', unit: null,
+        productId: null, variantId: null, lines: [{ id: 'line', name: 'KRALOVSKY SYR 250G', shop: 'Lidl', date: '2026-12-03', booked: false, open: true }], aiEnabled: true,
+        suggestion: {
+          id: 'sug-1',
+          productName: 'Syr',
+          categoryId: 'cat-cheese',
+          categoryName: 'Syry',
+          variant: { name: 'Kráľovský syr 250 g', sizeAmount: '0.25', sizeUnit: 'KG' },
+          confidence: 0.93,
+        },
+      })
+    }
+    if (method === 'GET' && path === '/categories') {
+      return Promise.resolve([{ id: 'cat-cheese', nameSk: 'Syry', nameEn: 'Cheese', parentId: null, deletedAt: null, updatedAt: '2026-01-01T00:00:00Z' }])
+    }
+    if (method === 'GET' && path.startsWith('/products')) {
+      return Promise.resolve({ items: [] })
+    }
+    return Promise.resolve({ updated: 1 })
+  })
+
+  const wrapper = mount(ReceiptClassificationPanel, {
+    props: { itemId: 'line' },
+    global: {
+      plugins: [createPinia(), createI18n({ legacy: false, locale: 'en', messages: { en } })],
+      stubs: { UiDialog: { template: '<section><slot /></section>' } },
+    },
+  })
+
+  try {
+    await flushPromises()
+    const editBtn = wrapper.findAll('button').find((button) => button.text().includes('Edit suggestion'))!
+    await editBtn.trigger('click')
+    await flushPromises()
+
+    const saveBtn = wrapper.findAll('button').find((button) => button.text().includes('Save'))!
+    await saveBtn.trigger('submit')
+    await flushPromises()
+
+    expect(api).toHaveBeenCalledWith('POST', '/receipt-items/line/classification', {
+      newProductName: 'Syr',
+      categoryId: 'cat-cheese',
+      newVariant: { name: 'Kráľovský syr 250 g', sizeAmount: '0.25', sizeUnit: 'KG' },
+      revision: 'rev-1',
+      scope: 'SHOP',
+      history: false,
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})

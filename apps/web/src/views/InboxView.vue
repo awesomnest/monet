@@ -255,7 +255,7 @@ async function resolveBulk(confidence?: number): Promise<void> {
   }
 }
 
-async function checkInboxWithAi(): Promise<void> {
+async function checkInboxWithAi(includeOpenSuggestions = false): Promise<void> {
   if (busy.value || loading.value) return
   busy.value = true
   actionError.value = ''
@@ -264,10 +264,15 @@ async function checkInboxWithAi(): Promise<void> {
   dismissedRunId.value = null
   aiSocket.connect()
   try {
-    const result = await api<AiInboxCheckResult>('POST', '/inbox/ai-check')
+    const result = includeOpenSuggestions
+      ? await api<AiInboxCheckResult>('POST', '/inbox/ai-check', { includeOpenSuggestions: true })
+      : await api<AiInboxCheckResult>('POST', '/inbox/ai-check')
     actionStatus.value = result.queued > 0
       ? t('inbox.aiCheckQueued', { count: result.queued })
       : t('inbox.aiCheckEmpty')
+    if (includeOpenSuggestions && result.queued > 0) {
+      await load(data.value?.page, true)
+    }
   } catch (error) {
     actionError.value = errorText(error, t)
   } finally {
@@ -355,8 +360,11 @@ onBeforeUnmount(() => {
         <UiSelect class="inbox-filter" :model-value="filter" :items="typeOptions" :label="t('inbox.filter')"
           :empty="t('inbox.allTypes')" :disabled="busy || loading" @update:model-value="filterBy" />
         <div class="monet-actions">
-          <button v-if="data?.aiReady && counts.UNKNOWN_PRODUCT" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi">
+          <button v-if="data?.aiReady && counts.UNKNOWN_PRODUCT" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi()">
             {{ t('inbox.checkInboxWithAi') }}
+          </button>
+          <button v-if="data?.aiReady && counts.AI_SUGGESTION" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi(true)">
+            {{ t('inbox.refreshAiSuggestions') }}
           </button>
           <button v-if="counts.AI_SUGGESTION" type="button" class="monet-button" :disabled="busy || loading" @click="openConfidenceDialog">
             {{ t('inbox.acceptByConfidence') }}

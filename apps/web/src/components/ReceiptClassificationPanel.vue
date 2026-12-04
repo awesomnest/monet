@@ -6,7 +6,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import UiPicker from '@/components/ui/UiPicker.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import { api, ApiError } from '@/api/client'
-import type { CatalogueProduct, Category, Page, ProductDetail, ProductVariant } from '@/api/types'
+import type { CatalogueProduct, Category, Page, ProductDetail, ProductUnit, ProductVariant } from '@/api/types'
 import { inboxChanged } from '@/utils/inboxUpdates'
 import { errorText } from '@/utils/errors'
 import { devicePreference, rememberOnDevice } from '@/utils/devicePreferences'
@@ -58,6 +58,10 @@ const variantId = ref<string | null>(null)
 const variants = ref<ProductVariant[]>([])
 const categoryId = ref<string | null>(null)
 const newName = ref('')
+const addVariant = ref(false)
+const variantName = ref('')
+const variantSizeAmount = ref('1')
+const variantSizeUnit = ref<ProductUnit>('PIECE')
 const preview = ref<Preview | null>(null)
 const busy = ref(false)
 const checking = ref(false)
@@ -67,6 +71,10 @@ const error = ref('')
 const storageKey = `monet.classification.categories.${auth.user?.id}`
 const recent = ref(devicePreference<string[]>(storageKey, []))
 
+const DECIMAL_12_3 = /^\d{1,9}(?:[.,]\d{1,3})?$/
+const unitOptions = computed(() =>
+  (['KG', 'L', 'PIECE'] as const).map((unit) => ({ value: unit, title: t(`catalogue.units.${unit}`) })),
+)
 const url = computed(() => `/receipt-items/${props.itemId}/classification`)
 const categoryOptions = computed(() => {
   const options = categoryPaths(categories.value, locale.value)
@@ -78,8 +86,20 @@ const normalized = (name: string) => name.trim().toLowerCase().replace(/\s+/g, '
 const existing = computed(() => results.value.find((p) => normalized(p.name) === normalized(search.value)))
 const pending = computed(() => preview.value?.lines.filter((line) => line.open) ?? [])
 const settled = computed(() => preview.value?.lines.filter((line) => !line.open) ?? [])
+const validNewVariant = computed(() => {
+  if (!addVariant.value) return true
+  const size = variantSizeAmount.value.trim()
+  return Boolean(variantName.value.trim()) && DECIMAL_12_3.test(size) && /[1-9]/.test(size)
+})
 const canSave = computed(() => preview.value && !checking.value && !productLoading.value &&
-  (chosen.value || (newName.value && categoryId.value)))
+  (chosen.value || (newName.value && categoryId.value)) && validNewVariant.value)
+
+function resetNewVariant(): void {
+  addVariant.value = false
+  variantName.value = ''
+  variantSizeAmount.value = '1'
+  variantSizeUnit.value = 'PIECE'
+}
 
 let previewRequest = 0
 async function loadPreview(): Promise<Preview | null> {
@@ -100,10 +120,11 @@ async function loadPreview(): Promise<Preview | null> {
 }
 
 let productRequest = 0
-async function choose(p: CatalogueProduct): Promise<void> {
+async function choose(p: CatalogueProduct, keepDraftVariant = false): Promise<void> {
   const request = ++productRequest
   chosen.value = p
   newName.value = ''
+  if (!keepDraftVariant) resetNewVariant()
   categoryId.value = p.category?.deletedAt ? null : p.categoryId
   variantId.value = p.id === preview.value?.productId ? preview.value.variantId : null
   variants.value = []
@@ -118,9 +139,9 @@ async function choose(p: CatalogueProduct): Promise<void> {
   }
 }
 
-function create(category: string | null = null): void {
+function create(category: string | null = null, keepDraftVariant = false): void {
   if (existing.value) {
-    void choose(existing.value)
+    void choose(existing.value, keepDraftVariant)
     return
   }
   productRequest++
@@ -128,6 +149,7 @@ function create(category: string | null = null): void {
   chosen.value = null
   newName.value = search.value.trim()
   categoryId.value = category
+  if (!keepDraftVariant) resetNewVariant()
 }
 
 watch(search, (text, _, onCleanup) => {
@@ -193,8 +215,17 @@ async function save(suggestionId?: string): Promise<void> {
   error.value = ''
   busy.value = true
   try {
+    const draftVariant = !suggestionId && addVariant.value
+      ? {
+          name: variantName.value.trim(),
+          sizeAmount: variantSizeAmount.value.trim().replace(',', '.'),
+          sizeUnit: variantSizeUnit.value,
+        }
+      : undefined
     const selection = suggestionId ? { suggestionId } : {
-      ...(chosen.value ? { productId: chosen.value.id, variantId: variantId.value } : { newProductName: newName.value }),
+      ...(chosen.value
+        ? { productId: chosen.value.id, ...(draftVariant ? { newVariant: draftVariant } : { variantId: variantId.value }) }
+        : { newProductName: newName.value, ...(draftVariant ? { newVariant: draftVariant } : {}) }),
       ...(categoryId.value ? { categoryId: categoryId.value } : {}),
     }
     await api('POST', url.value, {
@@ -231,17 +262,33 @@ async function reject(id: string): Promise<void> {
   }
 }
 
+function prefillVariant(variant?: { name: string; sizeAmount: string; sizeUnit: string }): void {
+  if (!variant) {
+    resetNewVariant()
+    return
+  }
+  addVariant.value = true
+  variantId.value = null
+  variantName.value = variant.name
+  variantSizeAmount.value = variant.sizeAmount
+  variantSizeUnit.value = (['KG', 'L', 'PIECE'].includes(variant.sizeUnit) ? variant.sizeUnit : 'PIECE') as ProductUnit
+}
+
 async function editSuggestion(suggestion: Suggestion): Promise<void> {
   search.value = suggestion.productName
+  prefillVariant(suggestion.variant)
   if (!suggestion.productId) {
-    create(suggestion.categoryId ?? null)
+    create(suggestion.categoryId ?? null, Boolean(suggestion.variant))
     return
   }
   busy.value = true
   error.value = ''
   try {
-    await choose(await api<ProductDetail>('GET', `/products/${suggestion.productId}`))
-    if (variants.value.some(({ id }) => id === suggestion.productVariantId)) variantId.value = suggestion.productVariantId ?? null
+    await choose(await api<ProductDetail>('GET', `/products/${suggestion.productId}`), Boolean(suggestion.variant))
+    if (variants.value.some(({ id }) => id === suggestion.productVariantId)) {
+      resetNewVariant()
+      variantId.value = suggestion.productVariantId ?? null
+    }
   } catch (e) {
     error.value = errorText(e, t)
   } finally {
@@ -303,8 +350,17 @@ async function editSuggestion(suggestion: Suggestion): Promise<void> {
       <div v-if="chosen || newName" class="monet-panel monet-stack">
         <strong>{{ chosen?.name ?? newName }}</strong>
         <UiPicker v-model="categoryId" :items="categoryOptions" :label="t('catalogue.category')" :disabled="busy" :clearable="!chosen?.categoryId" />
-        <UiSelect v-if="variants.length" v-model="variantId" :items="variants.map(({ id, name }) => ({ value: id, title: name }))"
+        <UiSelect v-if="variants.length && !addVariant" v-model="variantId" :items="variants.map(({ id, name }) => ({ value: id, title: name }))"
           :label="t('receipts.detail.variant')" :disabled="busy" :empty="t('common.none')" />
+        <label class="monet-check">
+          <input v-model="addVariant" type="checkbox" :disabled="busy" @change="addVariant && (variantId = null)" />
+          {{ t('classification.addNewVariant') }}
+        </label>
+        <div v-if="addVariant" class="monet-stack">
+          <UiInput v-model="variantName" :label="t('classification.variantName')" :disabled="busy" maxlength="100" />
+          <UiInput v-model="variantSizeAmount" :label="t('classification.variantSize')" inputmode="decimal" :disabled="busy" />
+          <UiSelect v-model="variantSizeUnit" :items="unitOptions" :label="t('classification.variantUnit')" :disabled="busy" />
+        </div>
       </div>
 
       <fieldset class="monet-options" :disabled="busy">

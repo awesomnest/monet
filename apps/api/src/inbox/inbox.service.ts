@@ -445,7 +445,7 @@ export class InboxService {
     }
     const product = newProduct ? await this.products.create(newProduct, actorId, tx) : null;
     const selectedId = product?.id ?? productId!;
-    const variant = newVariant ? await this.variants.create({
+    const variant = newVariant ? await this.variants.findOrCreate({
       productId: selectedId,
       name: newVariant.name,
       sizeAmount: newVariant.sizeAmount,

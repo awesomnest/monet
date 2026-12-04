@@ -1,6 +1,6 @@
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsEnum, IsIn, IsInt, IsNumber,
+  ArrayMaxSize, ArrayNotEmpty, ArrayUnique, IsArray, IsBoolean, IsEnum, IsIn, IsInt, IsNumber,
   IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested,
 } from 'class-validator';
 import { CreateProductDto, ProductVariantFields } from '../products/products.dto.js';
@@ -62,4 +62,8 @@ export class BulkResolveInboxDto {
   @ValidateNested({ each: true }) @Type(() => InboxDecisionDto) decisions?: InboxDecisionDto[];
 
   @IsOptional() @IsNumber() @Min(0) @Max(1) minimumConfidence?: number;
+}
+
+export class TriggerAiInboxCheckDto {
+  @IsOptional() @IsBoolean() includeOpenSuggestions?: boolean;
 }
