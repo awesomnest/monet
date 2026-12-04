@@ -118,8 +118,8 @@ export class ReceiptClassificationService {
   async apply(id: string, dto: ClassifyReceiptItemDto, actorId: string) {
     const history = dto.history ?? false;
     if (Number(Boolean(dto.productId)) + Number(Boolean(dto.newProductName)) + Number(Boolean(dto.suggestionId)) !== 1 ||
-      (dto.variantId && !dto.productId) || (dto.suggestionId && dto.categoryId) ||
-      (dto.newProductName && !dto.categoryId) || (dto.suggestionId && history)) {
+      (dto.variantId && !dto.productId) || (dto.variantId && dto.newVariant) || (dto.suggestionId && dto.categoryId) ||
+      (dto.suggestionId && dto.newVariant) || (dto.newProductName && !dto.categoryId) || (dto.suggestionId && history)) {
       throw new BadRequestException('PRODUCT_SELECTION_REQUIRED');
     }
 
@@ -132,7 +132,7 @@ export class ReceiptClassificationService {
         }
         let { productId, variantId, categoryId } = dto;
         let newProductName = dto.newProductName?.trim();
-        let proposedVariant;
+        let proposedVariant = dto.newVariant;
         if (dto.suggestionId) {
           if (!suggestion || suggestion.id !== dto.suggestionId || !lines.some((line) => line.id === id)) {
             throw new ConflictException('AI_SUGGESTION_CHANGED');
@@ -167,7 +167,7 @@ export class ReceiptClassificationService {
           await this.inbox.closeOpenItems(tx, { type: 'UNKNOWN_CATEGORY', entityId: productId }, actorId, 'RESOLVED');
         }
         if (proposedVariant) {
-          const variant = await this.variants.create({ ...proposedVariant, productId }, actorId, tx);
+          const variant = await this.variants.findOrCreate({ ...proposedVariant, productId }, actorId, tx);
           variantId = variant.id;
         }
 

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
+import { parseCategorySuggestion } from '../categories/category-names.js';
 import { AppConfig } from '../config/app-config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { InboxService } from '../inbox/inbox.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
-import { normalizeName } from '../products/item-mappings.service.js';
+import { normalizeComparable, normalizeName } from '../products/item-mappings.service.js';
 import { ReceiptsService } from '../receipts/receipts.service.js';
 import { sizeFromName } from '../receipts/units.js';
 import { AiCheckRealtimeService, type AiCheckItemSeed } from './ai-check-realtime.service.js';
@@ -128,25 +129,68 @@ export class AiSuggestionsService {
     return { revision: active.revision, batches };
   }
 
-  async resetPendingForManualCheck(): Promise<number> {
+  async resetPendingForManualCheck(includeOpenSuggestions = false): Promise<number> {
     const nowIso = new Date().toISOString();
     const payload = JSON.stringify({ aiRetryAfter: nowIso });
-    return this.prisma.$executeRaw`
-      UPDATE inbox_items AS item
-      SET payload = ${payload}::jsonb
-      FROM receipt_items AS line
-      WHERE line.id = item.entity_id
-        AND item.type = 'UNKNOWN_PRODUCT'
-        AND item.status = 'OPEN'
-        AND item.entity_type = 'RECEIPT_ITEM'
-        AND line.kind = 'ITEM'
-        AND line.product_id IS NULL
-        AND btrim(line.raw_name) <> ''
-        AND NOT EXISTS (
-          SELECT 1 FROM inbox_items AS suggestion
-          WHERE suggestion.type = 'AI_SUGGESTION' AND suggestion.entity_id = item.entity_id
-        )
-    `;
+    return this.prisma.$transaction(async (tx) => {
+      if (includeOpenSuggestions) {
+        const reopened = await tx.$queryRaw<{ entityId: string }[]>`
+          SELECT suggestion.entity_id AS "entityId"
+          FROM inbox_items AS suggestion
+            JOIN receipt_items AS line ON line.id = suggestion.entity_id
+          WHERE suggestion.type = 'AI_SUGGESTION'
+            AND suggestion.status = 'OPEN'
+            AND suggestion.entity_type = 'RECEIPT_ITEM'
+            AND line.kind = 'ITEM'
+            AND line.product_id IS NULL
+            AND btrim(line.raw_name) <> ''
+        `;
+        if (reopened.length) {
+          const entityIds = reopened.map((row) => row.entityId);
+          await tx.inboxItem.deleteMany({
+            where: {
+              type: 'AI_SUGGESTION',
+              status: 'OPEN',
+              entityType: 'RECEIPT_ITEM',
+              entityId: { in: entityIds },
+            },
+          });
+          await tx.inboxItem.createMany({
+            data: entityIds.map((entityId) => ({
+              type: 'UNKNOWN_PRODUCT',
+              entityType: 'RECEIPT_ITEM',
+              entityId,
+              payload: { aiRetryAfter: nowIso },
+            })),
+            skipDuplicates: true,
+          });
+          await tx.inboxItem.updateMany({
+            where: {
+              type: 'UNKNOWN_PRODUCT',
+              entityType: 'RECEIPT_ITEM',
+              entityId: { in: entityIds },
+            },
+            data: { status: 'OPEN', resolvedAt: null, resolvedBy: null, payload: { aiRetryAfter: nowIso } },
+          });
+        }
+      }
+      return tx.$executeRaw`
+        UPDATE inbox_items AS item
+        SET payload = ${payload}::jsonb
+        FROM receipt_items AS line
+        WHERE line.id = item.entity_id
+          AND item.type = 'UNKNOWN_PRODUCT'
+          AND item.status = 'OPEN'
+          AND item.entity_type = 'RECEIPT_ITEM'
+          AND line.kind = 'ITEM'
+          AND line.product_id IS NULL
+          AND btrim(line.raw_name) <> ''
+          AND NOT EXISTS (
+            SELECT 1 FROM inbox_items AS suggestion
+            WHERE suggestion.type = 'AI_SUGGESTION' AND suggestion.entity_id = item.entity_id
+          )
+      `;
+    });
   }
 
   async process(id: string, revision: string, signal: AbortSignal, retry: boolean) {
@@ -179,7 +223,10 @@ export class AiSuggestionsService {
       else groups.set(key, [item]);
     }
     const grouped = [...groups.values()];
-    const promptCategories = await this.promptCategories();
+    const [promptCategories, promptProducts] = await Promise.all([
+      this.promptCategories(),
+      this.promptProducts(grouped.map((group) => group[0]!.rawName)),
+    ]);
 
     for (let offset = 0; offset < grouped.length; offset += active.batchSize) {
       const chunk = grouped.slice(offset, offset + active.batchSize);
@@ -214,7 +261,13 @@ export class AiSuggestionsService {
       }));
       let classifications: (ProductClassification | null)[];
       try {
-        classifications = await classifyProductsBatch(active.connection, uniqueInputs, signal, promptCategories);
+        classifications = await classifyProductsBatch(
+          active.connection,
+          uniqueInputs,
+          signal,
+          promptCategories,
+          promptProducts,
+        );
         if (signal.aborted) throw new AiProviderError('AI_TIMEOUT');
       } catch (error) {
         const remainingGroups = [...needsAi.map(({ group }) => group), ...grouped.slice(offset + active.batchSize)];
@@ -257,11 +310,57 @@ export class AiSuggestionsService {
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
+    const ancestorPath = (parentId: string | null): string | null => {
+      const parts: string[] = [];
+      let current = parentId;
+      const seen = new Set<string>();
+      while (current && !seen.has(current)) {
+        seen.add(current);
+        const parent = byId.get(current);
+        if (!parent) break;
+        parts.unshift(parent.nameSk);
+        current = parent.parentId;
+      }
+      return parts.length ? parts.join(' > ') : null;
+    };
     return rows.map((row) => ({
       nameSk: row.nameSk,
       nameEn: row.nameEn,
-      parentName: row.parentId ? (byId.get(row.parentId)?.nameSk ?? null) : null,
+      parentName: ancestorPath(row.parentId),
     }));
+  }
+
+  private async promptProducts(batchRawNames: string[] = []): Promise<string[]> {
+    const rows = await this.prisma.product.findMany({
+      where: { isActive: true },
+      select: { name: true, updatedAt: true, _count: { select: { receiptItems: true } } },
+      orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }],
+      take: 500,
+    });
+    const queryTokens = new Set(
+      batchRawNames
+        .flatMap((raw) => normalizeComparable(raw).split(/[^a-z0-9]+/))
+        .filter((token) => token.length >= 3),
+    );
+    const ranked = rows.map((row) => {
+      const productTokens = normalizeComparable(row.name)
+        .split(/[^a-z0-9]+/)
+        .filter((token) => token.length >= 3);
+      const overlap = productTokens.reduce((hits, token) => hits + (queryTokens.has(token) ? 1 : 0), 0);
+      return {
+        name: row.name,
+        overlap,
+        usage: row._count.receiptItems,
+        updatedAt: row.updatedAt.getTime(),
+      };
+    });
+    ranked.sort((a, b) =>
+      (b.overlap - a.overlap)
+      || (b.usage - a.usage)
+      || (b.updatedAt - a.updatedAt)
+      || a.name.localeCompare(b.name),
+    );
+    return ranked.slice(0, 150).map((row) => row.name);
   }
 
   private async localSuggestionsForChunk(
@@ -464,20 +563,27 @@ export class AiSuggestionsService {
     const [product] = products;
     if (product) {
       if (!variant) return { suggestion: { confidence, productId: product.id }, productName: product.name };
-      const known = await tx.productVariant.findUnique({
-        where: { productId_name: { productId: product.id, name: variant.name } },
+      const targetNorm = normalizeComparable(variant.name);
+      const existingVariants = await tx.productVariant.findMany({
+        where: { productId: product.id },
+        select: { id: true, name: true, sizeAmount: true, sizeUnit: true },
       });
+      const known =
+        existingVariants.find((entry) => entry.name === variant.name)
+        ?? existingVariants.find((entry) => normalizeComparable(entry.name) === targetNorm);
       if (!known) return { suggestion: { confidence, productId: product.id, variant }, productName: product.name };
       return known.sizeUnit === variant.sizeUnit && known.sizeAmount.equals(variant.sizeAmount.replace(',', '.'))
         ? { suggestion: { confidence, productId: product.id, productVariantId: known.id }, productName: product.name }
         : { suggestion: { confidence, productId: product.id }, productName: product.name };
     }
 
-    const candidateNames = [...new Set(
-      [categoryName, categoryNameSk, categoryNameEn]
-        .filter((value): value is string => Boolean(value?.trim()))
-        .map((value) => value.trim()),
-    )];
+    const parsedCategory = parseCategorySuggestion({
+      name: categoryName,
+      nameSk: categoryNameSk,
+      nameEn: categoryNameEn,
+      parentName: parentCategoryName,
+    });
+    const candidateNames = parsedCategory?.leafCandidates ?? [];
     const categories = candidateNames.length
       ? await tx.category.findMany({
           where: {
@@ -487,22 +593,43 @@ export class AiSuggestionsService {
               { nameEn: { equals: candidate, mode: 'insensitive' as const } },
             ]),
           },
-          select: { id: true, nameSk: true },
-          take: 2,
+          select: { id: true, nameSk: true, nameEn: true, parentId: true },
+          take: 5,
         })
       : [];
-    const [category] = categories;
-    const matchedCategoryId = categories.length === 1 && category ? category.id : undefined;
-    const displayCategoryName = categoryName ?? categoryNameSk ?? categoryNameEn ?? undefined;
+    let matchedCategory = categories.length === 1 ? categories[0] : undefined;
+    if (!matchedCategory && categories.length > 1 && parsedCategory?.parentSegments.length) {
+      const expectedParent = parsedCategory.parentSegments.at(-1)!;
+      const parentRows = await tx.category.findMany({
+        where: {
+          deletedAt: null,
+          OR: expectedParent.candidates.flatMap((candidate) => [
+            { nameSk: { equals: candidate, mode: 'insensitive' as const } },
+            { nameEn: { equals: candidate, mode: 'insensitive' as const } },
+          ]),
+        },
+        select: { id: true },
+      });
+      const parentIds = new Set(parentRows.map((row) => row.id));
+      const underParent = categories.filter((cat) => cat.parentId && parentIds.has(cat.parentId));
+      if (underParent.length === 1) matchedCategory = underParent[0];
+    }
+    const matchedCategoryId = matchedCategory?.id;
+    const displayCategoryName = parsedCategory?.displayName ?? categoryName ?? categoryNameSk ?? categoryNameEn ?? undefined;
+    const normalizedSk = parsedCategory?.nameSk ?? categoryNameSk ?? undefined;
+    const normalizedEn = parsedCategory?.nameEn ?? categoryNameEn ?? undefined;
+    const normalizedParent = parsedCategory?.parentSegments.length
+      ? parsedCategory.parentSegments.map((segment) => segment.sk).join(' > ')
+      : (parentCategoryName ?? undefined);
     return {
       suggestion: {
         confidence,
         productName,
         ...(matchedCategoryId ? { categoryId: matchedCategoryId } : {}),
         ...(displayCategoryName ? { categoryName: displayCategoryName } : {}),
-        ...(!matchedCategoryId && categoryNameSk ? { categoryNameSk } : {}),
-        ...(!matchedCategoryId && categoryNameEn ? { categoryNameEn } : {}),
-        ...(!matchedCategoryId && parentCategoryName ? { parentCategoryName } : {}),
+        ...(!matchedCategoryId && normalizedSk ? { categoryNameSk: normalizedSk } : {}),
+        ...(!matchedCategoryId && normalizedEn ? { categoryNameEn: normalizedEn } : {}),
+        ...(!matchedCategoryId && normalizedParent ? { parentCategoryName: normalizedParent } : {}),
         ...(defaultUnit ? { defaultUnit } : {}),
         ...(variant ? { variant } : {}),
       },

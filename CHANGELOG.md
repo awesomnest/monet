@@ -10,6 +10,10 @@ Builds from `main` use version `0.4.1` with the full commit SHA as build metadat
 
 - Support `BACKUP_PASSPHRASE` as an optional environment-variable fallback (minimum 16 characters, validated in `env.ts` without logging secret values) when no mounted `BACKUP_PASSPHRASE_FILE` is present across `monet-deploy-migrate.mjs`, `BackupsService`, and `restore-cli.ts`; pass `BACKUP_PASSPHRASE` in `monet.yaml` and `compose.yaml`, auto-generate it in `scripts/init-env.sh --omv`, and document file-over-env precedence in `.env.example`, `deploy/README.md`, and `deploy/backup-restore.md`.
 
+### Changed
+
+- Improved AI product classification, Inbox review, and category management (`ai-provider.ts`, `ai-suggestions.service.ts`, `categories.service.ts`, `category-names.ts`, `product-variants.service.ts`, `receipt-classification.service.ts`, `InboxView.vue`, `ReceiptClassificationPanel.vue`, `CategoriesPanel.vue`): pre-seeded a planned 3-level bilingual starter category hierarchy (`20261204000000_starter_category_hierarchy`); instructed AI providers to pick short canonical general `productName` values with varieties/sizes in `variant`, choose specific leaf subcategories, avoid classifying packaged goods as fresh produce (`HELLO JAHODA 100 g`), treat `merchantName` only as a weak tie-breaker for ambiguous abbreviations (respecting mixed-assortment stores like `dm`), enable JSON object mode on batch calls with 400/422 fallback, and unwrap `<think>`/markdown/wrapped batch arrays; ranked prompt products by batch token overlap, usage count, and recency; matched variants case- and diacritics-insensitively (`normalizeComparable`); created missing intermediate parent levels within 3 levels; added **Refresh open AI suggestions** (`POST /inbox/ai-check` `{ includeOpenSuggestions: true }`), inline variant creation/prefill in manual Review (`newVariant`), and audited category merge (`GET /categories/:id/merge-preview`, `POST /categories/:id/merge`); and updated `README.md`, `en.ts`, and `sk.ts`.
+
 ## [0.4.1] - 2026-12-03
 
 ### Added

@@ -291,6 +291,19 @@ describe('MVP quality gates', () => {
       id: budget.id, path: `/budgets/${budget.id}?${new URLSearchParams({ updatedAt: changedBudget.updatedAt })}`, status: 204,
     });
     await auditWrite('DELETE /categories/:id', 'category.delete', { id: category.id, status: 204 });
+    const mergeSourceCategory = await auditWrite('POST /categories', 'category.create', {
+      data: { nameEn: 'Quality merge source', nameSk: 'Test zlúčenia zdroj' },
+    });
+    const mergeTargetCategory = await auditWrite('POST /categories', 'category.create', {
+      data: { nameEn: 'Quality merge target', nameSk: 'Test zlúčenia cieľ' },
+    });
+    await auditWrite('POST /categories/:id/merge', 'category.merge', {
+      path: `/categories/${mergeSourceCategory.id}/merge`,
+      auditId: mergeTargetCategory.id,
+      status: 200,
+      data: { targetCategoryId: mergeTargetCategory.id },
+    });
+    await auditWrite('DELETE /categories/:id', 'category.delete', { id: mergeTargetCategory.id, status: 204 });
 
     const catalogue = app.get(CatalogueGit);
     vi.spyOn(catalogue, 'status').mockReturnValue({ runtime: true, canOpenPr: true });

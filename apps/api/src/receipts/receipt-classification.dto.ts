@@ -1,4 +1,6 @@
-import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsBoolean, IsIn, IsObject, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ProductVariantFields } from '../products/products.dto.js';
 
 const scopes = ['SHOP', 'GLOBAL'] as const;
 export type MappingScope = typeof scopes[number];
@@ -17,4 +19,5 @@ export class ClassifyReceiptItemDto {
   @IsOptional() @IsUUID() categoryId?: string;
   @IsOptional() @IsUUID() suggestionId?: string;
   @IsOptional() @IsString() @MinLength(1) @MaxLength(200) newProductName?: string;
+  @IsOptional() @IsObject() @ValidateNested() @Type(() => ProductVariantFields) newVariant?: ProductVariantFields;
 }

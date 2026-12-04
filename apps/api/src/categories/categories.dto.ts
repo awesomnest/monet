@@ -33,3 +33,7 @@ export class UpdateCategoryDto {
   @IsOptional() @IsUUID() parentId?: string | null;
   @IsDateString({ strict: true }) updatedAt!: string;
 }
+
+export class MergeCategoriesDto {
+  @IsUUID() targetCategoryId!: string;
+}

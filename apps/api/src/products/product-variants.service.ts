@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.module.js';
 import { AuditService } from '../audit/audit.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { CreateProductVariantDto, UpdateProductVariantDto } from './products.dto.js';
+import { normalizeComparable } from './item-mappings.service.js';
 
 @Injectable()
 export class ProductVariantsService {
@@ -18,6 +19,28 @@ export class ProductVariantsService {
     });
     if (!variant) throw new NotFoundException('VARIANT_NOT_FOUND');
     return variant;
+  }
+
+  async findOrCreate(dto: CreateProductVariantDto, actorId: string, tx: Prisma.TransactionClient) {
+    const product = await tx.product.findUnique({ where: { id: dto.productId } });
+    if (!product) throw new NotFoundException('PRODUCT_NOT_FOUND');
+
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('VARIANT_NAME_REQUIRED');
+
+    const targetNorm = normalizeComparable(name);
+    const existingVariants = await tx.productVariant.findMany({ where: { productId: dto.productId } });
+    const matched =
+      existingVariants.find((entry) => entry.name === name)
+      ?? existingVariants.find((entry) => normalizeComparable(entry.name) === targetNorm);
+    if (matched) {
+      if (matched.sizeUnit === dto.sizeUnit && matched.sizeAmount.equals(dto.sizeAmount.replace(',', '.'))) {
+        return matched;
+      }
+      throw new ConflictException('VARIANT_ALREADY_EXISTS_FOR_PRODUCT');
+    }
+
+    return this.create(dto, actorId, tx);
   }
 
   async create(dto: CreateProductVariantDto, actorId: string, transaction?: Prisma.TransactionClient) {

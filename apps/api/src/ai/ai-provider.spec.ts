@@ -523,4 +523,148 @@ describe('AI provider response', () => {
     expect(bodies[1]).toMatchObject({ model: 'qwen/qwen3-32b', reasoning_effort: 'none' });
     expect(bodies[2]).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low' });
   });
+
+  it('passes existing product names + general-product rules and unwraps wrapped batch/thinking responses', async () => {
+    const prompts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { messages: { role: string; content: string }[] };
+      prompts.push(body.messages[0]!.content);
+      return Response.json({
+        choices: [{
+          message: {
+            content: '<think>reasoning...</think>\n```json\n' + JSON.stringify({
+              items: [
+                {
+                  index: 0,
+                  rawName: 'Ementál plátky',
+                  classification: {
+                    productName: 'Syr',
+                    categoryName: 'Syry',
+                    categoryNameSk: null,
+                    categoryNameEn: null,
+                    parentCategoryName: null,
+                    defaultUnit: 'PIECE',
+                    variant: { name: 'Ementál plátky', sizeAmount: '1', sizeUnit: 'PIECE' },
+                    confidence: 0.94,
+                  },
+                },
+                {
+                  index: 1,
+                  classification: {
+                    productName: 'Ovocná kapsička',
+                    categoryName: 'Detská výživa',
+                    categoryNameSk: 'Detská výživa',
+                    categoryNameEn: 'Baby Food',
+                    parentCategoryName: 'Potraviny',
+                    defaultUnit: 'KG',
+                    variant: { name: 'Hello Jahoda 100 g', sizeAmount: '100', sizeUnit: 'g' },
+                    confidence: 0.91,
+                  },
+                },
+              ],
+            }) + '\n```',
+          },
+        }],
+      });
+    }));
+
+    const results = await classifyProductsBatch(
+      connection,
+      [
+        { rawName: 'Ementál plátky', merchantName: 'Lidl' },
+        { rawName: 'HELLO JAHODA 100 g', merchantName: 'TESCO STORES SR, a.s.' },
+      ],
+      new AbortController().signal,
+      [{ nameSk: 'Syry', nameEn: 'Cheese', parentName: 'Potraviny' }],
+      ['Syr', 'Kečup'],
+    );
+
+    expect(prompts[0]).toContain('Existing products: Syr, Kečup.');
+    expect(prompts[0]).toContain('canonical general product name');
+    expect(prompts[0]).toContain('HELLO JAHODA 100 g');
+    expect(prompts[0]).toContain('Root > Subcategory');
+    expect(prompts[0]).toContain('never assume a shop sells only one category');
+    expect(results).toEqual([
+      {
+        productName: 'Syr',
+        categoryName: 'Syry',
+        categoryNameSk: null,
+        categoryNameEn: null,
+        parentCategoryName: null,
+        defaultUnit: 'PIECE',
+        variant: { name: 'Ementál plátky', sizeAmount: '1', sizeUnit: 'PIECE' },
+        confidence: 0.94,
+      },
+      {
+        productName: 'Ovocná kapsička',
+        categoryName: 'Detská výživa',
+        categoryNameSk: 'Detská výživa',
+        categoryNameEn: 'Baby Food',
+        parentCategoryName: 'Potraviny',
+        defaultUnit: 'KG',
+        variant: { name: 'Hello Jahoda 100 g', sizeAmount: '0.1', sizeUnit: 'KG' },
+        confidence: 0.91,
+      },
+    ]);
+  });
+
+  it('sends response_format json_object on batch calls and falls back cleanly on HTTP 400', async () => {
+    const requestBodies: Array<{ response_format?: { type: string } }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as { response_format?: { type: string } };
+      requestBodies.push(body);
+      if (body.response_format) {
+        return new Response('response_format unsupported', { status: 400 });
+      }
+      return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify([
+              {
+                index: 0,
+                classification: {
+                  productName: 'Kečup',
+                  categoryName: 'Omáčky a dochucovadlá',
+                  categoryNameSk: null,
+                  categoryNameEn: null,
+                  parentCategoryName: null,
+                  defaultUnit: 'KG',
+                  variant: { name: 'Jemný', sizeAmount: '0.5', sizeUnit: 'KG' },
+                  confidence: 0.9,
+                },
+              },
+              {
+                index: 1,
+                classification: {
+                  productName: 'Mlieko',
+                  categoryName: 'Mlieko a smotana',
+                  categoryNameSk: null,
+                  categoryNameEn: null,
+                  parentCategoryName: null,
+                  defaultUnit: 'L',
+                  variant: { name: '1L', sizeAmount: '1', sizeUnit: 'L' },
+                  confidence: 0.95,
+                },
+              },
+            ]),
+          },
+        }],
+      });
+    }));
+
+    const out = await classifyProductsBatch(
+      connection,
+      [
+        { rawName: 'KEČUP JEMNÝ', merchantName: 'Tesco' },
+        { rawName: 'MLIEKO 1L', merchantName: 'Tesco' },
+      ],
+      new AbortController().signal,
+    );
+
+    expect(requestBodies).toHaveLength(2);
+    expect(requestBodies[0]!.response_format).toEqual({ type: 'json_object' });
+    expect(requestBodies[1]!.response_format).toBeUndefined();
+    expect(out[0]?.productName).toBe('Kečup');
+    expect(out[1]?.productName).toBe('Mlieko');
+  });
 });

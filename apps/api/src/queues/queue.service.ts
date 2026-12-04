@@ -223,14 +223,14 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     }
   }
 
-  async triggerAiInboxCheck(): Promise<{ queued: number; runId: string | null }> {
+  async triggerAiInboxCheck(includeOpenSuggestions = false): Promise<{ queued: number; runId: string | null }> {
     if (!(await this.ai.isReady())) {
       throw new ConflictException({ error: 'AI_NOT_CONFIGURED', message: 'AI suggestions are not configured' });
     }
     if (this.closing || this.commandConnection.status !== 'ready') {
       throw new ServiceUnavailableException({ error: 'SERVICE_UNAVAILABLE', message: 'Queues unavailable' });
     }
-    const queued = await this.ai.resetPendingForManualCheck();
+    const queued = await this.ai.resetPendingForManualCheck(includeOpenSuggestions);
     if (queued > 0) {
       await this.dispatchAiSuggestions(true, 'MANUAL');
     } else {
