@@ -582,6 +582,7 @@ describe('AI provider response', () => {
     expect(prompts[0]).toContain('Existing products: Syr, Kečup.');
     expect(prompts[0]).toContain('canonical general product name');
     expect(prompts[0]).toContain('HELLO JAHODA 100 g');
+    expect(prompts[0]).toContain('Root > Subcategory');
     expect(results).toEqual([
       {
         productName: 'Syr',

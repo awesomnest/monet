@@ -7,6 +7,7 @@ import {
 import { AuditService } from '../audit/audit.service.js';
 import type { Category, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.module.js';
+import { parseBilingualCategorySegment, parseCategorySuggestion } from './category-names.js';
 import type { CreateCategoryDto, UpdateCategoryDto } from './categories.dto.js';
 
 const MAX_DEPTH = 3;
@@ -166,9 +167,8 @@ export class CategoriesService {
     actorId: string,
     tx: Prisma.TransactionClient,
   ): Promise<string | null> {
-    const sk = (nameSk || name || nameEn || '').trim().slice(0, 100);
-    const en = (nameEn || name || nameSk || '').trim().slice(0, 100);
-    if (!sk || !en) return null;
+    const parsed = parseCategorySuggestion({ name, nameSk, nameEn, parentName });
+    if (!parsed) return null;
 
     await this.lockTree(tx);
     const rows = await tx.category.findMany({
@@ -177,49 +177,116 @@ export class CategoriesService {
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
 
-    const candidates = new Set(
-      [name, sk, en].filter((value): value is string => Boolean(value?.trim())).map((value) => value.trim().toLowerCase()),
-    );
-    const existing = rows.filter(
-      (row) => candidates.has(row.nameSk.toLowerCase()) || candidates.has(row.nameEn.toLowerCase()),
-    );
-    if (existing.length > 0) return existing[0]!.id;
-
-    let parentId: string | null = null;
-    const trimmedParent = parentName?.trim().toLowerCase();
-    if (trimmedParent) {
-      const parentMatches = rows.filter(
-        (row) => row.nameSk.toLowerCase() === trimmedParent || row.nameEn.toLowerCase() === trimmedParent,
-      );
-      if (parentMatches.length === 1) {
-        const byId = new Map(rows.map((row) => [row.id, row.parentId]));
-        let depth = 0;
-        let current: string | null = parentMatches[0]!.id;
-        const seen = new Set<string>();
-        while (current !== null && !seen.has(current)) {
-          seen.add(current);
-          depth++;
-          current = byId.get(current) ?? null;
-        }
-        if (depth > 0 && depth < MAX_DEPTH) parentId = parentMatches[0]!.id;
+    const parentMap = new Map(rows.map((row) => [row.id, row.parentId]));
+    const depthOf = (id: string): number => {
+      let depth = 0;
+      let current: string | null = id;
+      const seen = new Set<string>();
+      while (current !== null && !seen.has(current)) {
+        seen.add(current);
+        depth++;
+        current = parentMap.get(current) ?? null;
       }
+      return depth;
+    };
+
+    const matchRows = (candidates: string[], underParentId: string | null) => {
+      const lowered = new Set(candidates.map((value) => value.trim().toLowerCase()));
+      const allMatches = rows.filter(
+        (row) => lowered.has(row.nameSk.toLowerCase()) || lowered.has(row.nameEn.toLowerCase()),
+      );
+      if (underParentId) {
+        const scoped = allMatches.filter((row) => row.parentId === underParentId);
+        if (scoped.length > 0) return scoped;
+      }
+      return allMatches;
+    };
+
+    const createRow = async (parentId: string | null, sk: string, en: string) => {
+      const row = await tx.category.create({
+        data: { parentId, nameSk: sk, nameEn: en },
+      });
+      const after = categoryView(row);
+      await this.audit.record(
+        {
+          actorId,
+          entityType: 'category',
+          entityId: row.id,
+          action: 'category.create',
+          after,
+        },
+        tx,
+      );
+      rows.push({ id: row.id, nameSk: row.nameSk, nameEn: row.nameEn, parentId: row.parentId });
+      parentMap.set(row.id, row.parentId);
+      return row.id;
+    };
+
+    const existingLeaf = matchRows(parsed.leafCandidates, null);
+    if (existingLeaf.length === 1) return existingLeaf[0]!.id;
+    if (existingLeaf.length > 1) {
+      const lastParent = parsed.parentSegments.at(-1);
+      if (lastParent) {
+        const parentMatches = matchRows(lastParent.candidates, null);
+        if (parentMatches.length === 1) {
+          const underExpected = existingLeaf.find((row) => row.parentId === parentMatches[0]!.id);
+          if (underExpected) return underExpected.id;
+        }
+      }
+      return existingLeaf[0]!.id;
     }
 
-    const row = await tx.category.create({
-      data: { parentId, nameSk: sk, nameEn: en },
-    });
-    const after = categoryView(row);
-    await this.audit.record(
-      {
-        actorId,
-        entityType: 'category',
-        entityId: row.id,
-        action: 'category.create',
-        after,
-      },
-      tx,
-    );
-    return row.id;
+    let currentParentId: string | null = null;
+    let currentDepth = 0;
+
+    const resolveOrCreateSegment = async (segment: {
+      sk: string;
+      en: string;
+      candidates: string[];
+      defaultParents: readonly string[];
+    }): Promise<void> => {
+      const matches = matchRows(segment.candidates, currentParentId);
+      if (matches.length >= 1) {
+        const scopedMatch = currentParentId
+          ? matches.find((row) => row.parentId === currentParentId)
+          : (matches.length === 1 ? matches[0] : matches.find((row) => row.parentId === null) ?? matches[0]);
+        const picked = scopedMatch ?? matches[0]!;
+        const pickedDepth = depthOf(picked.id);
+        if (pickedDepth > 0 && pickedDepth < MAX_DEPTH) {
+          currentParentId = picked.id;
+          currentDepth = pickedDepth;
+        }
+        return;
+      }
+
+      if (currentParentId === null && segment.defaultParents.length > 0 && currentDepth < MAX_DEPTH - 1) {
+        for (const plannedParentName of segment.defaultParents) {
+          if (currentDepth >= MAX_DEPTH - 1) break;
+          const plannedSegment = parseBilingualCategorySegment(plannedParentName);
+          if (!plannedSegment) continue;
+          const plannedMatches = matchRows(plannedSegment.candidates, currentParentId);
+          if (plannedMatches.length >= 1) {
+            const plannedDepth = depthOf(plannedMatches[0]!.id);
+            if (plannedDepth > 0 && plannedDepth < MAX_DEPTH - 1) {
+              currentParentId = plannedMatches[0]!.id;
+              currentDepth = plannedDepth;
+            }
+          }
+        }
+      }
+
+      if (currentDepth < MAX_DEPTH - 1) {
+        currentParentId = await createRow(currentParentId, segment.sk, segment.en);
+        currentDepth += 1;
+      }
+    };
+
+    for (const segment of parsed.parentSegments) {
+      if (currentDepth >= MAX_DEPTH - 1) break;
+      await resolveOrCreateSegment(segment);
+    }
+
+    return createRow(currentParentId, parsed.nameSk, parsed.nameEn);
   }
 
   private async lockTree(tx: Prisma.TransactionClient): Promise<void> {

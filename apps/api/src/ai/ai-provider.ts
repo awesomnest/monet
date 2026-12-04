@@ -14,9 +14,10 @@ const sharedNamingRules = [
   'Never classify branded, packaged, or processed goods as fresh raw produce based only on a flavor or fruit word (e.g. "HELLO JAHODA 100 g" is a packaged fruit puree/pouch product like "Ovocná kapsička" with variant "Hello Jahoda 100 g" in baby food or fruit puree, never raw "Jahoda" in fresh fruit).',
   'Units are strictly KG, L, or PIECE (convert g to KG, ml to L, and pack counts like ks/pcs to PIECE).',
   'Whenever the receipt specifies a type, cut, flavor, brand subtype, or pack size, set variant with name, sizeAmount (positive decimal string in sizeUnit, at most three decimal places, e.g. "0.25" for 250g or "10" for 10ks; use "1" and sizeUnit "PIECE" when only type/cut/flavor is known without weight/volume), and sizeUnit (KG, L, or PIECE).',
-  'Pick the most specific category (use or propose a fitting subcategory such as "Syry / Cheese", "Mliečne výrobky / Dairy", "Omáčky a dochucovadlá / Sauces & Condiments", or "Detská výživa / Baby Food" instead of broad top-level "Potraviny / Groceries").',
-  'If existing categories are listed, prefer picking one and set categoryName to its Slovak or English name with categoryNameSk, categoryNameEn, and parentCategoryName as null.',
-  'Only when no existing category fits, set categoryName, bilingual categoryNameSk (Slovak) and categoryNameEn (English), and optional parentCategoryName (an existing category name or null).',
+  'Pick the most specific leaf category (never broad top-level "Potraviny / Groceries", "Drogéria / Personal Care", "Bývanie / Housing", "Doprava / Transport", or "Deti / Children" when a narrower subcategory fits, such as "Syry", "Mlieko a smotana", "Jogurty a dezerty", "Maslo a tuky", "Pečivo", "Údeniny a lahôdky", "Omáčky a dochucovadlá", "Trvanlivé potraviny", "Sladkosti a pochutiny", "Voda a nealko", "Káva a čaj", "Detská výživa", "Domácnosť a čistenie", or "Kozmetika a hygiena").',
+  'Put only the single leaf category name (without ">" or " / ") into categoryName, categoryNameSk, and categoryNameEn.',
+  'If an existing leaf category fits, set categoryName to its Slovak or English name with categoryNameSk, categoryNameEn, and parentCategoryName as null.',
+  'Only when no existing category fits, set categoryName, bilingual categoryNameSk (Slovak), categoryNameEn (English), and a planned parentCategoryName up to 3 total levels (either an existing parent name or a "Root > Subcategory" path like "Potraviny > Mliečne výrobky" so missing parent levels can be created cleanly).',
 ];
 
 const instructions = [
@@ -65,7 +66,7 @@ const CLASSIFICATION_MODEL_TIMEOUT_MS = 60_000;
 const TEST_MODEL_TIMEOUT_MS = 12_000;
 const MAX_RESPONSE_BYTES = 1_048_576;
 const RATE_LIMIT_COOLDOWN_MS = 60_000;
-const MAX_PROMPT_CATEGORIES = 100;
+const MAX_PROMPT_CATEGORIES = 150;
 const MAX_PROMPT_PRODUCTS = 150;
 
 const rateLimitedUntil = new Map<string, number>();

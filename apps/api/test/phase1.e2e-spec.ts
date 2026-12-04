@@ -236,10 +236,13 @@ describe('MONET API phase 1 (integration)', () => {
   describe('categories', () => {
     it('serves the seeded tree', async () => {
       const res = await as(adult).get('/categories').expect(200);
-      expect(res.body.length).toBeGreaterThanOrEqual(12);
+      expect(res.body.length).toBeGreaterThanOrEqual(40);
       const food = res.body.find((c: { nameSk: string }) => c.nameSk === 'Potraviny');
+      const dairy = res.body.find((c: { nameSk: string }) => c.nameSk === 'Mliečne výrobky');
+      const cheese = res.body.find((c: { nameSk: string }) => c.nameSk === 'Syry');
       expect(food).toBeTruthy();
-      expect(res.body.some((c: { parentId: string | null }) => c.parentId === food.id)).toBe(true);
+      expect(dairy?.parentId).toBe(food.id);
+      expect(cheese?.parentId).toBe(dairy.id);
     });
 
     it('lets adults create and admins move and rename categories within the tree limits', async () => {

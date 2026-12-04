@@ -10,6 +10,10 @@ Builds from `main` use version `0.4.1` with the full commit SHA as build metadat
 
 - Support `BACKUP_PASSPHRASE` as an optional environment-variable fallback (minimum 16 characters, validated in `env.ts` without logging secret values) when no mounted `BACKUP_PASSPHRASE_FILE` is present across `monet-deploy-migrate.mjs`, `BackupsService`, and `restore-cli.ts`; pass `BACKUP_PASSPHRASE` in `monet.yaml` and `compose.yaml`, auto-generate it in `scripts/init-env.sh --omv`, and document file-over-env precedence in `.env.example`, `deploy/README.md`, and `deploy/backup-restore.md`.
 
+### Changed
+
+- Improved AI product classification prompts, category planning, and parsing (`ai-provider.ts`, `ai-suggestions.service.ts`, `categories.service.ts`, `category-names.ts`): pre-seeded a planned 3-level bilingual starter category hierarchy (`20261204000000_starter_category_hierarchy`) across groceries, household, health, personal care, children, transport, and pets; instruct AI providers to pick short canonical general `productName` values (for example `Kečup`, `Syr`, `Ovocná kapsička`) while keeping specific varieties/cuts/brands/pack details in `variant`, choose specific leaf subcategories instead of broad top-level categories, avoid classifying branded/packaged goods as fresh raw produce (`HELLO JAHODA 100 g`), pass full category ancestor paths and existing active product names in prompts, create missing intermediate parent levels within the 3-level cap for `"Root > Subcategory"` suggestions, and unwrap `<think>`/markdown/object-wrapped batch arrays cleanly; updated `README.md` and AI settings help text (`en.ts`, `sk.ts`).
+
 ## [0.4.1] - 2026-12-03
 
 ### Added
@@ -22,7 +26,6 @@ Builds from `main` use version `0.4.1` with the full commit SHA as build metadat
 
 ### Changed
 
-- Improved AI product classification prompts and parsing (`ai-provider.ts`, `ai-suggestions.service.ts`): instruct AI providers to pick short canonical general `productName` values (for example `Kečup`, `Syr`, `Ovocná kapsička`) while keeping specific varieties/cuts/brands/pack details in `variant`, prefer specific subcategories over broad `Potraviny`, avoid classifying branded/packaged goods as fresh raw produce (`HELLO JAHODA 100 g`), pass existing active product names alongside categories so AI reuses household products first, and unwrap `<think>`/markdown/object-wrapped batch arrays and echoed batch metadata cleanly; updated `README.md` and AI settings help text (`en.ts`, `sk.ts`).
 - Document the scoped read-only food service contract for DALI.
 - Enabled side-by-side multi-instance deployments in `monet.yaml` by deriving the Compose project name, volume/network prefixes, and all service `container_name` values from `${COMPOSE_PROJECT_NAME:-monet_${NODE_ENV:-production}}` and passing `NODE_ENV` through to the `api` container (`${NODE_ENV:-production}`); existing single-instance installs can set `COMPOSE_PROJECT_NAME=monet` to keep reusing `monet_*` volumes.
 - Added `--omv` mode (`--tag`, `--domain`, `--hostname`, `--output`) to `scripts/init-env.sh` to generate `monet.yaml` production `.env` files with `COOKIE_SECURE=true` and no local `127.0.0.1` connection URLs, and documented `MONET_IMAGE_TAG`, `API_IMAGE`, `WEB_IMAGE`, `WEB_ORIGIN`, and the `monet.yaml` `COOKIE_SECURE` requirement in `.env.example`, `README.md`, and `deploy/README.md`.

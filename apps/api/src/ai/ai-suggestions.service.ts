@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
+import { parseCategorySuggestion } from '../categories/category-names.js';
 import { AppConfig } from '../config/app-config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { InboxService } from '../inbox/inbox.service.js';
@@ -266,10 +267,23 @@ export class AiSuggestionsService {
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
     const byId = new Map(rows.map((row) => [row.id, row]));
+    const ancestorPath = (parentId: string | null): string | null => {
+      const parts: string[] = [];
+      let current = parentId;
+      const seen = new Set<string>();
+      while (current && !seen.has(current)) {
+        seen.add(current);
+        const parent = byId.get(current);
+        if (!parent) break;
+        parts.unshift(parent.nameSk);
+        current = parent.parentId;
+      }
+      return parts.length ? parts.join(' > ') : null;
+    };
     return rows.map((row) => ({
       nameSk: row.nameSk,
       nameEn: row.nameEn,
-      parentName: row.parentId ? (byId.get(row.parentId)?.nameSk ?? null) : null,
+      parentName: ancestorPath(row.parentId),
     }));
   }
 
@@ -492,11 +506,13 @@ export class AiSuggestionsService {
         : { suggestion: { confidence, productId: product.id }, productName: product.name };
     }
 
-    const candidateNames = [...new Set(
-      [categoryName, categoryNameSk, categoryNameEn]
-        .filter((value): value is string => Boolean(value?.trim()))
-        .map((value) => value.trim()),
-    )];
+    const parsedCategory = parseCategorySuggestion({
+      name: categoryName,
+      nameSk: categoryNameSk,
+      nameEn: categoryNameEn,
+      parentName: parentCategoryName,
+    });
+    const candidateNames = parsedCategory?.leafCandidates ?? [];
     const categories = candidateNames.length
       ? await tx.category.findMany({
           where: {
@@ -506,22 +522,43 @@ export class AiSuggestionsService {
               { nameEn: { equals: candidate, mode: 'insensitive' as const } },
             ]),
           },
-          select: { id: true, nameSk: true },
-          take: 2,
+          select: { id: true, nameSk: true, nameEn: true, parentId: true },
+          take: 5,
         })
       : [];
-    const [category] = categories;
-    const matchedCategoryId = categories.length === 1 && category ? category.id : undefined;
-    const displayCategoryName = categoryName ?? categoryNameSk ?? categoryNameEn ?? undefined;
+    let matchedCategory = categories.length === 1 ? categories[0] : undefined;
+    if (!matchedCategory && categories.length > 1 && parsedCategory?.parentSegments.length) {
+      const expectedParent = parsedCategory.parentSegments.at(-1)!;
+      const parentRows = await tx.category.findMany({
+        where: {
+          deletedAt: null,
+          OR: expectedParent.candidates.flatMap((candidate) => [
+            { nameSk: { equals: candidate, mode: 'insensitive' as const } },
+            { nameEn: { equals: candidate, mode: 'insensitive' as const } },
+          ]),
+        },
+        select: { id: true },
+      });
+      const parentIds = new Set(parentRows.map((row) => row.id));
+      const underParent = categories.filter((cat) => cat.parentId && parentIds.has(cat.parentId));
+      if (underParent.length === 1) matchedCategory = underParent[0];
+    }
+    const matchedCategoryId = matchedCategory?.id;
+    const displayCategoryName = parsedCategory?.displayName ?? categoryName ?? categoryNameSk ?? categoryNameEn ?? undefined;
+    const normalizedSk = parsedCategory?.nameSk ?? categoryNameSk ?? undefined;
+    const normalizedEn = parsedCategory?.nameEn ?? categoryNameEn ?? undefined;
+    const normalizedParent = parsedCategory?.parentSegments.length
+      ? parsedCategory.parentSegments.map((segment) => segment.sk).join(' > ')
+      : (parentCategoryName ?? undefined);
     return {
       suggestion: {
         confidence,
         productName,
         ...(matchedCategoryId ? { categoryId: matchedCategoryId } : {}),
         ...(displayCategoryName ? { categoryName: displayCategoryName } : {}),
-        ...(!matchedCategoryId && categoryNameSk ? { categoryNameSk } : {}),
-        ...(!matchedCategoryId && categoryNameEn ? { categoryNameEn } : {}),
-        ...(!matchedCategoryId && parentCategoryName ? { parentCategoryName } : {}),
+        ...(!matchedCategoryId && normalizedSk ? { categoryNameSk: normalizedSk } : {}),
+        ...(!matchedCategoryId && normalizedEn ? { categoryNameEn: normalizedEn } : {}),
+        ...(!matchedCategoryId && normalizedParent ? { parentCategoryName: normalizedParent } : {}),
         ...(defaultUnit ? { defaultUnit } : {}),
         ...(variant ? { variant } : {}),
       },
