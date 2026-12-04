@@ -1,13 +1,18 @@
 import { resolve } from 'node:path';
 import { restoreDatabase } from './database-tools.js';
-import { readSecret } from './tools.js';
+import { readSecret, readSecretWithFallback } from './tools.js';
 
 async function main() {
   const [, , archive, ...other] = process.argv;
   if (!archive || other.length) throw new Error('Usage: node dist/backup/restore-cli.js <encrypted-backup-file>');
   await restoreDatabase({
     archive: resolve(archive),
-    passphrase: await readSecret(process.env.BACKUP_PASSPHRASE_FILE, 'BACKUP_PASSPHRASE_UNAVAILABLE', 16),
+    passphrase: await readSecretWithFallback(
+      process.env.BACKUP_PASSPHRASE_FILE,
+      process.env.BACKUP_PASSPHRASE,
+      'BACKUP_PASSPHRASE_UNAVAILABLE',
+      16,
+    ),
     databaseUrl: await readSecret(process.env.BACKUP_RESTORE_DATABASE_URL_FILE, 'BACKUP_RESTORE_NOT_CONFIGURED'),
     signal: AbortSignal.timeout(15 * 60_000),
   });
@@ -19,7 +24,7 @@ try {
 } catch (error) {
   const reason = error instanceof Error ? error.message : '';
   const messages: Record<string, string> = {
-    BACKUP_PASSPHRASE_UNAVAILABLE: 'The backup passphrase file is missing, unreadable or too short.',
+    BACKUP_PASSPHRASE_UNAVAILABLE: 'The backup passphrase is missing, unreadable or too short. Set BACKUP_PASSPHRASE or mount BACKUP_PASSPHRASE_FILE.',
     BACKUP_INVALID_ARCHIVE: 'The file is not a Monet backup archive.',
     BACKUP_AUTH_FAILED: 'The passphrase is incorrect or the archive has been corrupted.',
     BACKUP_CHECKSUM_MISMATCH: 'The dump checksum did not match the archive.',

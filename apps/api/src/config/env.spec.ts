@@ -82,5 +82,21 @@ describe('validateEnv', () => {
     expect(valid.VAPID_PUBLIC_KEY).toBe(validKey);
     expect(valid.VAPID_SUBJECT).toBe('mailto:ops@monet.example');
   });
+
+  it('treats empty BACKUP_PASSPHRASE as unset and validates length without leaking the value', () => {
+    expect(validateEnv({ ...base, BACKUP_PASSPHRASE: '' }).BACKUP_PASSPHRASE).toBeUndefined();
+
+    const shortSecret = 'short-pass';
+    try {
+      validateEnv({ ...base, BACKUP_PASSPHRASE: shortSecret });
+      expect.unreachable('Expected BACKUP_PASSPHRASE validation to fail');
+    } catch (error) {
+      expect(String(error)).toContain('BACKUP_PASSPHRASE');
+      expect(String(error)).not.toContain(shortSecret);
+    }
+
+    const validPassphrase = 'p'.repeat(32);
+    expect(validateEnv({ ...base, BACKUP_PASSPHRASE: validPassphrase }).BACKUP_PASSPHRASE).toBe(validPassphrase);
+  });
 });
 

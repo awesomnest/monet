@@ -10,7 +10,7 @@ import { verifyArchive } from './archive.js';
 import { archivePath, backupFilename, backupId, backupIdentity, openArchive, pruneLocalBackups } from './backup-files.js';
 import { uploadBackup } from './cloud.js';
 import { backupDatabase, restoreDatabase } from './database-tools.js';
-import { readSecret } from './tools.js';
+import { readSecret, readSecretWithFallback } from './tools.js';
 
 const PASSPHRASE_ERROR = 'BACKUP_PASSPHRASE_UNAVAILABLE';
 const RESTORE_CONFIG_ERROR = 'BACKUP_RESTORE_NOT_CONFIGURED';
@@ -50,7 +50,12 @@ export class BackupsService {
   private get cloudStatus() { return this.config.get('BACKUP_RCLONE_REMOTE') ? 'PENDING' as const : 'DISABLED' as const; }
 
   private passphrase() {
-    return readSecret(this.config.get('BACKUP_PASSPHRASE_FILE'), PASSPHRASE_ERROR, 16);
+    return readSecretWithFallback(
+      this.config.get('BACKUP_PASSPHRASE_FILE'),
+      this.config.get('BACKUP_PASSPHRASE'),
+      PASSPHRASE_ERROR,
+      16,
+    );
   }
 
   private recoveryUrl() {
@@ -87,7 +92,7 @@ export class BackupsService {
 
   async requestBackup(actorId: string): Promise<string> {
     if (!(await this.configured())) throw new ConflictException({
-      error: PASSPHRASE_ERROR, message: 'Set up the backup passphrase file first.',
+      error: PASSPHRASE_ERROR, message: 'Set up the backup passphrase first.',
     });
     const createdAt = new Date();
     const id = backupId('MANUAL', createdAt);
@@ -144,7 +149,7 @@ export class BackupsService {
       throw new ConflictException({ error: RESTORE_CONFIG_ERROR, message: 'Configure a recovery database first.' });
     });
     if (!(await this.configured())) throw new ConflictException({
-      error: PASSPHRASE_ERROR, message: 'Set up the backup passphrase file first.',
+      error: PASSPHRASE_ERROR, message: 'Set up the backup passphrase first.',
     });
     const requestId = randomUUID();
     await this.prisma.$transaction(async (tx) => {
