@@ -18,6 +18,8 @@ import {
   type StatementColumnMapping,
 } from './statement-csv.js';
 import type { CommitStatementDto, PreviewStatementDto } from './statement-import.dto.js';
+import { findMatchingTransactionRule, normalizeIban, validateRuleRegex } from './transaction-rules.matcher.js';
+import { TransactionRulesService } from './transaction-rules.service.js';
 import { transactionView } from './transactions.service.js';
 
 const DAY_MS = 86_400_000;
@@ -53,6 +55,7 @@ function parseMappingOverride(raw: string | undefined): Partial<StatementColumnM
     'currencyColumn',
     'descriptionColumn',
     'counterpartyColumn',
+    'ibanColumn',
     'balanceColumn',
     'stateColumn',
   ] as const;
@@ -82,6 +85,7 @@ export class StatementImportService {
     private readonly rates: ExchangeRatesService,
     private readonly incomeSources: IncomeSourcesService,
     private readonly paymentInstruments: PaymentInstrumentsService,
+    private readonly rules: TransactionRulesService,
   ) {}
 
   async preview(
@@ -162,7 +166,10 @@ export class StatementImportService {
         }));
       }
 
-      const matches = matchStatementRows(parsed.rows, candidates, accountId, account.currency, MATCH_WINDOW_DAYS);
+      const [matches, activeRules] = await Promise.all([
+        Promise.resolve(matchStatementRows(parsed.rows, candidates, accountId, account.currency, MATCH_WINDOW_DAYS)),
+        this.rules.activeRulesForAccount(accountId, db),
+      ]);
       let matchedCount = 0;
       let newCount = 0;
       let currencyMismatchCount = 0;
@@ -175,6 +182,19 @@ export class StatementImportService {
         if (status === 'MATCHED') matchedCount += 1;
         else if (status === 'NEW' && !currencyMismatch) newCount += 1;
 
+        const suggestedRule = status === 'NEW' && !currencyMismatch
+          ? findMatchingTransactionRule(
+              {
+                accountId,
+                type: row.type,
+                counterparty: row.counterparty,
+                description: row.description,
+                iban: row.counterpartyIban,
+              },
+              activeRules,
+            )
+          : null;
+
         return {
           rowNumber: row.rowNumber,
           occurredOn: row.occurredOn,
@@ -182,11 +202,14 @@ export class StatementImportService {
           amount: row.amount,
           currency: row.currency ?? account.currency,
           currencyMismatch,
+          counterparty: row.counterparty,
+          counterpartyIban: row.counterpartyIban,
           description: row.description,
           balanceAfter: row.balanceAfter,
           status,
           skipReason: row.skipReason,
           match,
+          suggestedRule,
         };
       });
 
@@ -254,6 +277,8 @@ export class StatementImportService {
         const affectsBalance = dto.affectsBalance ?? account.defaultAffectsBalance;
         const accountCurrency = account.currency as CurrencyCode;
         const transactionIds: string[] = [];
+        const createdRuleIds: string[] = [];
+        const createdRuleKeys = new Set<string>();
 
         for (const row of dto.rows) {
           const occurredOn = parseCalendarDate(row.occurredOn);
@@ -267,6 +292,10 @@ export class StatementImportService {
           const payerPersonId = await this.paymentInstruments.payerAssignment(tx, row.type, row.payerPersonId);
           const beneficiaryId = row.beneficiaryId?.toLowerCase() ?? null;
           if (beneficiaryId && !(await tx.person.findFirst({ where: { id: beneficiaryId, isActive: true } }))) {
+            throw new NotFoundException();
+          }
+          const eventId = row.eventId?.toLowerCase() ?? null;
+          if (eventId && !(await tx.event.findFirst({ where: { id: eventId, deletedAt: null } }))) {
             throw new NotFoundException();
           }
 
@@ -313,6 +342,7 @@ export class StatementImportService {
               affectsBalance,
               description: row.description?.trim() || null,
               categoryId,
+              eventId,
               beneficiaryId,
               createdBy: actorId,
             },
@@ -322,6 +352,54 @@ export class StatementImportService {
             { actorId, entityType: 'transaction', entityId: created.id, action: 'transaction.create', after: transactionView(created) },
             tx,
           );
+
+          if (row.rememberRule && (categoryId || incomeSourceId || beneficiaryId || eventId)) {
+            const matchMode = row.rememberRule.matchMode ?? 'CONTAINS';
+            const rawPattern = row.rememberRule.pattern.trim();
+            if (rawPattern) {
+              if (matchMode === 'REGEX') {
+                const check = validateRuleRegex(rawPattern);
+                if (!check.ok) {
+                  throw new BadRequestException({ error: check.reason, message: 'Invalid or unsafe regular expression' });
+                }
+              }
+              const pattern = row.rememberRule.field === 'IBAN' ? normalizeIban(rawPattern) : rawPattern;
+              const ruleAccountId = row.rememberRule.accountScoped ? accountId : null;
+              const dedupeKey = `${ruleAccountId ?? '*'}|${row.type}|${row.rememberRule.field}|${matchMode}|${pattern.toLowerCase()}`;
+              if (!createdRuleKeys.has(dedupeKey)) {
+                createdRuleKeys.add(dedupeKey);
+                const ruleName = (row.rememberRule.name?.trim() || pattern).slice(0, 120);
+                const createdRule = await tx.transactionRule.create({
+                  data: {
+                    name: ruleName,
+                    priority: 100,
+                    isActive: true,
+                    accountId: ruleAccountId,
+                    transactionType: row.type,
+                    field: row.rememberRule.field,
+                    matchMode,
+                    pattern,
+                    categoryId,
+                    incomeSourceId,
+                    beneficiaryId,
+                    eventId,
+                    createdBy: actorId,
+                  },
+                });
+                createdRuleIds.push(createdRule.id);
+                await this.audit.record(
+                  {
+                    actorId,
+                    entityType: 'transaction_rule',
+                    entityId: createdRule.id,
+                    action: 'transaction_rule.create',
+                    after: { id: createdRule.id, name: createdRule.name, field: createdRule.field, matchMode, pattern, categoryId },
+                  },
+                  tx,
+                );
+              }
+            }
+          }
         }
 
         let adjustmentId: string | null = null;
@@ -373,6 +451,7 @@ export class StatementImportService {
           id: accountId,
           importedCount: transactionIds.length,
           transactionIds,
+          createdRuleIds,
           adjustmentId,
           affectsBalance,
           balance,

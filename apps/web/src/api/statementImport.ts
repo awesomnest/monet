@@ -1,4 +1,5 @@
 import { api } from './client'
+import type { TransactionRuleField, TransactionRuleMatch, TransactionRuleMatchMode } from './transactionRules'
 
 export const STATEMENT_PRESETS = ['AUTO', 'SLSP_GEORGE', 'REVOLUT', 'GENERIC'] as const
 export type StatementPreset = (typeof STATEMENT_PRESETS)[number]
@@ -14,6 +15,7 @@ export interface StatementColumnMapping {
   currencyColumn?: number
   descriptionColumn?: number
   counterpartyColumn?: number
+  ibanColumn?: number
   balanceColumn?: number
   stateColumn?: number
 }
@@ -35,11 +37,14 @@ export interface StatementPreviewRow {
   amount: string
   currency: string
   currencyMismatch: boolean
+  counterparty?: string | null
+  counterpartyIban?: string | null
   description: string
   balanceAfter: string | null
   status: 'NEW' | 'MATCHED' | 'SKIPPED'
   skipReason: string | null
   match: StatementMatch | null
+  suggestedRule?: TransactionRuleMatch | null
 }
 
 export interface StatementPreview {
@@ -76,14 +81,25 @@ export interface CommitStatementRow {
   amount: string
   description?: string | null
   categoryId?: string | null
+  incomeSourceId?: string | null
+  beneficiaryId?: string | null
+  eventId?: string | null
   paymentInstrumentId?: string | null
   payerPersonId?: string | null
+  rememberRule?: {
+    name?: string
+    field: TransactionRuleField
+    matchMode?: TransactionRuleMatchMode
+    pattern: string
+    accountScoped?: boolean
+  } | null
 }
 
 export interface StatementCommitResult {
   id: string
   importedCount: number
   transactionIds: string[]
+  createdRuleIds?: string[]
   adjustmentId: string | null
   affectsBalance: boolean
   balance: string

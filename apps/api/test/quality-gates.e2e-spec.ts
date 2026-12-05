@@ -36,6 +36,7 @@ const nonFinancialWrites = new Set([
   'POST /catalogue-sync/resolve-preview', 'POST /catalogue-sync/share-preview',
   // Statement CSV & AI leaflet previews parse in memory and never write to the ledger.
   'POST /accounts/:id/statement-imports/preview',
+  'POST /transaction-rules/test',
   'POST /leaflets/extract-preview',
   // User-scoped notification preferences, push subscriptions, read state, and ephemeral shopping presence.
   'PUT /notifications/preferences',
@@ -537,6 +538,26 @@ describe('MVP quality gates', () => {
     await auditWrite('POST /inbox/:id/dismiss', 'inbox_item.dismiss', { id: toDismiss.id, status: 200 });
     await auditWrite('POST /inbox/bulk-resolve', 'inbox_item.resolve', {
       data: { ids: [toBulkResolve.id] }, auditId: toBulkResolve.id,
+    });
+
+    const txRule = await auditWrite('POST /transaction-rules', 'transaction_rule.create', {
+      data: {
+        name: 'Quality Gate Rule',
+        field: 'DESCRIPTION',
+        matchMode: 'CONTAINS',
+        pattern: 'LIDL',
+        cleanDescription: 'Lidl',
+      },
+      status: 201,
+    });
+    await auditWrite('PUT /transaction-rules/:id', 'transaction_rule.update', {
+      id: txRule.id,
+      data: { priority: 25 },
+      status: 200,
+    });
+    await auditWrite('DELETE /transaction-rules/:id', 'transaction_rule.delete', {
+      id: txRule.id,
+      status: 200,
     });
 
     expect([...observed].sort(), 'Every financial write route needs a successful mutation and audit assertion')

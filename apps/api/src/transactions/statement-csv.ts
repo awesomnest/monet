@@ -15,6 +15,7 @@ export interface StatementColumnMapping {
   currencyColumn?: number;
   descriptionColumn?: number;
   counterpartyColumn?: number;
+  ibanColumn?: number;
   balanceColumn?: number;
   stateColumn?: number;
 }
@@ -25,6 +26,8 @@ export interface ParsedStatementRow {
   type: 'EXPENSE' | 'INCOME';
   amount: string;
   currency: string | null;
+  counterparty: string | null;
+  counterpartyIban: string | null;
   description: string;
   balanceAfter: string | null;
   status: 'NEW' | 'SKIPPED';
@@ -308,6 +311,13 @@ function buildMappingForPreset(
         'nazov protiuctu',
         'prijemca',
       ]),
+      ibanColumn: findColumn(normalizedHeaders, [
+        'cislo uctu protistrany',
+        'protiucet',
+        'partner iban',
+        'counterparty iban',
+        'iban',
+      ]),
       descriptionColumn: findColumn(normalizedHeaders, [
         'popis',
         'sprava pre prijemcu',
@@ -341,6 +351,7 @@ function buildMappingForPreset(
     creditColumn,
     currencyColumn: findColumn(normalizedHeaders, ['currency', 'mena']),
     counterpartyColumn: findColumn(normalizedHeaders, ['counterparty', 'merchant', 'payee', 'partner', 'protistrana']),
+    ibanColumn: findColumn(normalizedHeaders, ['iban', 'counterparty iban', 'partner iban', 'protiucet']),
     descriptionColumn: findColumn(normalizedHeaders, ['description', 'memo', 'note', 'reference', 'popis', 'poznamka', 'text']),
     balanceColumn: findColumn(normalizedHeaders, ['balance', 'closing balance', 'running balance', 'zostatok']),
   };
@@ -392,6 +403,8 @@ export function parseStatementCsv(
     const currency = /^[A-Z]{3}$/.test(currencyRaw) ? currencyRaw : null;
 
     const counterparty = mapping.counterpartyColumn !== undefined ? (cells[mapping.counterpartyColumn] ?? '').trim() : '';
+    const counterpartyIbanRaw = mapping.ibanColumn !== undefined ? (cells[mapping.ibanColumn] ?? '').trim() : '';
+    const counterpartyIban = counterpartyIbanRaw ? counterpartyIbanRaw.replace(/[\s-]+/g, '').toUpperCase().slice(0, 60) : null;
     const desc = mapping.descriptionColumn !== undefined ? (cells[mapping.descriptionColumn] ?? '').trim() : '';
     const parts = [counterparty, desc].filter((part, idx, arr) => part.length > 0 && arr.indexOf(part) === idx);
     const description = parts.join(' — ').slice(0, 500);
@@ -424,6 +437,8 @@ export function parseStatementCsv(
         type: signedAmount && signedAmount.gt(0) ? 'INCOME' : 'EXPENSE',
         amount: signedAmount ? signedAmount.abs().toFixed(2) : '0.00',
         currency,
+        counterparty: counterparty || null,
+        counterpartyIban,
         description,
         balanceAfter,
         status: 'SKIPPED',
@@ -440,6 +455,8 @@ export function parseStatementCsv(
         type: signedAmount && signedAmount.gt(0) ? 'INCOME' : 'EXPENSE',
         amount: signedAmount ? signedAmount.abs().toFixed(2) : '0.00',
         currency,
+        counterparty: counterparty || null,
+        counterpartyIban,
         description,
         balanceAfter,
         status: 'SKIPPED',
@@ -464,6 +481,8 @@ export function parseStatementCsv(
       type: signedAmount.gt(0) ? 'INCOME' : 'EXPENSE',
       amount: signedAmount.abs().toFixed(2),
       currency,
+      counterparty: counterparty || null,
+      counterpartyIban,
       description,
       balanceAfter,
       status: 'NEW',

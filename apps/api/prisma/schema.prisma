@@ -207,6 +207,7 @@ model User {
   notificationPreference NotificationPreference?
   notificationItems      NotificationItem[]
   shoppingSessions       ShoppingSession[]
+  transactionRules       TransactionRule[]
 
   @@map("users")
 }
@@ -235,6 +236,7 @@ model Person {
 
   transactionTemplates TransactionTemplate[] @relation("TemplateBeneficiary")
   paidTransactionTemplates TransactionTemplate[] @relation("TemplatePayer")
+  transactionRules     TransactionRule[]
 
   @@map("persons")
 }
@@ -317,6 +319,7 @@ model Account {
 
   balanceAdjustments BalanceAdjustment[]
   transactionTemplates TransactionTemplate[]
+  transactionRules TransactionRule[]
 
   @@map("accounts")
 }
@@ -351,6 +354,7 @@ model Category {
   transactionTemplates TransactionTemplate[]
   priceAlertRules      PriceAlertRule[]
   serviceFoodCategory  ServiceFoodCategory?
+  transactionRules     TransactionRule[]
 
   @@index([parentId])
   @@map("categories")
@@ -426,6 +430,7 @@ model IncomeSource {
   account      Account               @relation(fields: [accountId], references: [id], onDelete: Restrict)
   transactions Transaction[]
   templates    TransactionTemplate[]
+  transactionRules TransactionRule[]
 
   @@unique([accountId, id])
   @@map("income_sources")
@@ -776,6 +781,7 @@ model Event {
   transactions     Transaction[]
   receiptItems     ReceiptItem[]
   shoppingLists    ShoppingList[]
+  transactionRules TransactionRule[]
 
   @@index([seriesId])
   @@index([recurrence])
@@ -1211,3 +1217,49 @@ model ServiceFoodFeedEvent {
   @@index([feed, entityId, position(sort: Desc)])
   @@map("service_food_feed_events")
 }
+
+enum TransactionRuleField {
+  COUNTERPARTY
+  DESCRIPTION
+  IBAN
+}
+
+enum TransactionRuleMatchMode {
+  CONTAINS
+  EXACT
+  REGEX
+}
+
+/// Deterministic offline auto-categorization rule applied during bank CSV statement preview (#22).
+model TransactionRule {
+  id               String                   @id @default(uuid(7)) @db.Uuid
+  name             String                   @db.VarChar(120)
+  priority         Int                      @default(100)
+  isActive         Boolean                  @default(true) @map("is_active")
+  accountId        String?                  @map("account_id") @db.Uuid
+  transactionType  TransactionType?         @map("transaction_type")
+  field            TransactionRuleField
+  matchMode        TransactionRuleMatchMode @default(CONTAINS) @map("match_mode")
+  pattern          String                   @db.VarChar(200)
+  categoryId       String?                  @map("category_id") @db.Uuid
+  incomeSourceId   String?                  @map("income_source_id") @db.Uuid
+  beneficiaryId    String?                  @map("beneficiary_id") @db.Uuid
+  eventId          String?                  @map("event_id") @db.Uuid
+  cleanDescription String?                  @map("clean_description") @db.VarChar(500)
+  createdBy        String                   @map("created_by") @db.Uuid
+  createdAt        DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt        DateTime?                @map("deleted_at") @db.Timestamptz(3)
+
+  account      Account?      @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  category     Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  incomeSource IncomeSource? @relation(fields: [incomeSourceId], references: [id], onDelete: SetNull)
+  beneficiary  Person?       @relation(fields: [beneficiaryId], references: [id], onDelete: SetNull)
+  event        Event?        @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  creator      User          @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+
+  @@index([isActive, priority])
+  @@index([accountId])
+  @@map("transaction_rules")
+}
+
