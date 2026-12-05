@@ -4,11 +4,13 @@ import { AccountAccessService } from './account-access.service.js';
 import { AccountsService } from './accounts.service.js';
 import { IncomeSourcesService } from './income-sources.service.js';
 import { PaymentInstrumentsService } from './payment-instruments.service.js';
+import { SavingsGoalsController } from './savings-goals.controller.js';
+import { SavingsGoalsService } from './savings-goals.service.js';
 
 @Global()
 @Module({
-  controllers: [AccountsController],
-  providers: [AccountsService, AccountAccessService, IncomeSourcesService, PaymentInstrumentsService],
-  exports: [AccountsService, AccountAccessService, IncomeSourcesService, PaymentInstrumentsService],
+  controllers: [AccountsController, SavingsGoalsController],
+  providers: [AccountsService, AccountAccessService, IncomeSourcesService, PaymentInstrumentsService, SavingsGoalsService],
+  exports: [AccountsService, AccountAccessService, IncomeSourcesService, PaymentInstrumentsService, SavingsGoalsService],
 })
 export class AccountsModule {}
