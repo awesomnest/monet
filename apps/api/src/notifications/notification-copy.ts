@@ -10,6 +10,7 @@ export interface NotificationPreferenceFlags {
   backupFailures: boolean;
   receiptInbox: boolean;
   shoppingAtShop: boolean;
+  billReminders: boolean;
   quietHoursStart: string | null;
   quietHoursEnd: string | null;
 }
@@ -24,6 +25,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferenceFlags = {
   backupFailures: true,
   receiptInbox: true,
   shoppingAtShop: true,
+  billReminders: true,
   quietHoursStart: null,
   quietHoursEnd: null,
 };
@@ -37,6 +39,9 @@ export interface NotificationCopyParams {
   itemName?: string;
   actorName?: string;
   reason?: string;
+  billName?: string;
+  dueOn?: string;
+  amount?: string;
 }
 
 export interface RenderedCopy {
@@ -108,6 +113,8 @@ export function isKindAllowedForUser(
       return (role === 'ADMIN' || role === 'ADULT') && pref.receiptInbox;
     case 'SHOPPING_REQUEST':
       return pref.shoppingAtShop;
+    case 'BILL_DUE':
+      return (role === 'ADMIN' || role === 'ADULT') && pref.billReminders;
     default:
       return false;
   }
@@ -155,6 +162,10 @@ export function renderNotificationCopy(
         return sk
           ? { title: 'MONET · Nová položka v zozname', body: 'Niekto pridal položku do vášho nákupného zoznamu.' }
           : { title: 'MONET · Shopping list update', body: 'Someone added an item to your active shopping list.' };
+      case 'BILL_DUE':
+        return sk
+          ? { title: 'MONET · Blížiaca sa platba', body: 'Plánovaná pravidelná platba vyžaduje pozornosť.' }
+          : { title: 'MONET · Upcoming bill', body: 'A scheduled recurring payment is due soon.' };
       case 'SYSTEM_TEST':
         return sk
           ? { title: 'MONET · Testovacie upozornenie', body: 'Push upozornenia fungujú správne.' }
@@ -211,6 +222,14 @@ export function renderNotificationCopy(
       return sk
         ? { title: `Pridané do ${list}`, body: `${who} pridal(a): ${item}` }
         : { title: `Added to ${list}`, body: `${who} added: ${item}` };
+    }
+    case 'BILL_DUE': {
+      const bill = params.billName || (sk ? 'Plánovaná platba' : 'Scheduled bill');
+      const due = params.dueOn ? ` (${params.dueOn})` : '';
+      const amt = params.amount ? ` · ${params.amount}` : '';
+      return sk
+        ? { title: `Blížiaca sa platba: ${bill}`, body: `Termín${due}${amt}.` }
+        : { title: `Upcoming bill: ${bill}`, body: `Due${due}${amt}.` };
     }
     case 'SYSTEM_TEST':
       return sk

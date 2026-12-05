@@ -43,6 +43,7 @@ const router = createRouter({
         { path: 'accounts', name: 'settings-accounts', component: () => import('@/views/AccountsView.vue'), props: { embedded: true } },
         { path: 'categories', name: 'settings-categories', component: () => import('@/components/CategoriesPanel.vue') },
         { path: 'transaction-rules', name: 'settings-transaction-rules', component: () => import('@/components/TransactionRulesPanel.vue') },
+        { path: 'recurring', name: 'settings-recurring', component: () => import('@/components/RecurringRulesPanel.vue') },
         { path: 'catalogue', name: 'settings-catalogue', component: () => import('@/views/ProductsView.vue'), props: { embedded: true } },
         { path: 'notifications', name: 'settings-notifications', component: () => import('@/components/NotificationsPanel.vue') },
         { path: 'password', name: 'settings-password', component: () => import('@/views/PasswordView.vue'), props: { embedded: true } },

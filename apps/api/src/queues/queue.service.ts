@@ -14,6 +14,7 @@ import { NotificationsService } from '../notifications/notifications.service.js'
 import { PrismaService } from '../prisma/prisma.module.js';
 import { ReceiptBatchService } from '../receipts/receipt-batch.service.js';
 import { ReceiptsService } from '../receipts/receipts.service.js';
+import { RecurringService } from '../recurring/recurring.service.js';
 
 const QUEUE_NAMES = ['receipts', 'ai', 'backup', 'exchange-rates'] as const;
 type QueueName = (typeof QUEUE_NAMES)[number];
@@ -24,6 +25,7 @@ const POLICY: Record<QueueName, { attempts: number; delay: number; timeout: numb
   'exchange-rates': { attempts: 5, delay: 60_000, timeout: 60_000 },
 };
 const REFRESH_ECB = 'refresh-ecb';
+const PROCESS_RECURRING_RULES = 'process-recurring-rules';
 const TIME_ZONE = 'Europe/Bratislava';
 const LOCAL_DATE = new Intl.DateTimeFormat('en-CA', {
   timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -32,6 +34,7 @@ const SCHEDULES = [
   { queue: 'exchange-rates', id: 'ecb-daily', name: REFRESH_ECB, pattern: '0 30 16 * * *' },
   { queue: 'backup', id: 'daily-backup', name: 'daily-backup', pattern: '0 3 * * *' },
   { queue: 'backup', id: 'cleanup-refresh-tokens', name: 'cleanup-refresh-tokens', pattern: '0 4 * * *' },
+  { queue: 'backup', id: 'process-recurring-rules', name: PROCESS_RECURRING_RULES, pattern: '0 6 * * *' },
 ] as const;
 const RECOVER_RECEIPT = 'recover-receipt';
 const IMPORT_BATCH_ITEM = 'import-batch-item';
@@ -94,6 +97,7 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly ai: AiSuggestionsService,
     @Optional() private readonly notifications?: NotificationsService,
     @Optional() private readonly realtime?: AiCheckRealtimeService,
+    @Optional() private readonly recurring?: RecurringService,
   ) {
     const url = config.get('REDIS_URL');
     const schema = config.get('DATABASE_SCHEMA');
@@ -418,6 +422,10 @@ export class QueueService implements OnApplicationBootstrap, OnModuleDestroy {
           signal.throwIfAborted();
         });
         await this.notifications?.pruneOld();
+        return;
+      }
+      if (name === 'backup' && job.name === PROCESS_RECURRING_RULES) {
+        await this.recurring?.processDueRules(LOCAL_DATE.format(new Date()));
         return;
       }
       if (name === 'exchange-rates' && job.name === REFRESH_ECB) {

@@ -490,12 +490,61 @@ export class ReportingService {
           loanPaymentGroupId: row.loanPaymentGroupId,
         }));
 
+        const scheduledRules = await db.recurringRule.findMany({
+          where: {
+            deletedAt: null,
+            isActive: true,
+            type: 'EXPENSE',
+            accountId: { in: targetAccounts },
+          },
+          select: {
+            id: true,
+            name: true,
+            amount: true,
+            currency: true,
+            dayOfMonth: true,
+            nextRunOn: true,
+            categoryId: true,
+            category: { select: { nameEn: true, nameSk: true } },
+            occurrences: {
+              where: {
+                status: 'BOOKED',
+                dueOn: { gte: new Date(`${monthStart}T00:00:00Z`) },
+              },
+              select: { id: true },
+              take: 1,
+            },
+          },
+        });
+        const scheduled = [];
+        for (const rule of scheduledRules) {
+          const raw = new Decimal(rule.amount.toString());
+          if (raw.lte(0)) continue;
+          let eur = raw;
+          if (rule.currency !== 'EUR') {
+            const latest = await this.rates.latest(rule.currency, asOfDate, db);
+            if (!latest) continue;
+            eur = round2(raw.div(latest.rate.toString()));
+          }
+          scheduled.push({
+            ruleId: rule.id,
+            name: rule.name,
+            categoryId: rule.categoryId,
+            categoryNameEn: rule.category?.nameEn ?? null,
+            categoryNameSk: rule.category?.nameSk ?? null,
+            expectedAmountEur: eur,
+            expectedDay: rule.dayOfMonth ?? Number(rule.nextRunOn.toISOString().slice(8, 10)),
+            paidThisMonth: rule.occurrences.length > 0,
+          });
+        }
+
         return computePredictionsReport({
           today,
           horizonMonths: query.months,
           transactions,
           loans,
           budgets,
+          scheduled,
         });
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
