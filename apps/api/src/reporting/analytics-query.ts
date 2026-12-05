@@ -95,8 +95,12 @@ export interface AnalyticsReport {
     totalSavedEur: string;
     averageSavingsRatePct: string | null;
     liquidAssetsEur: string | null;
+    earmarkedGoalsEur: string;
+    emergencyGoalEur: string;
+    unallocatedLiquidEur: string | null;
     avgMonthlyExpenseEur: string;
     emergencyRunwayMonths: string | null;
+    unallocatedRunwayMonths: string | null;
     missingCurrencies: Currency[];
     series: AnalyticsSavingsMonth[];
   };
@@ -126,9 +130,19 @@ export function computeFinancialHealth(params: {
   currentMonth: string;
   monthlyCashFlow: Map<string, AnalyticsMonthCashFlow>;
   liquidAssetsEur: string | null;
+  earmarkedGoalsEur?: Decimal;
+  emergencyGoalEur?: Decimal;
   missingCurrencies: Currency[];
 }): AnalyticsReport['financialHealth'] {
-  const { months, currentMonth, monthlyCashFlow, liquidAssetsEur, missingCurrencies } = params;
+  const {
+    months,
+    currentMonth,
+    monthlyCashFlow,
+    liquidAssetsEur,
+    earmarkedGoalsEur = new Decimal(0),
+    emergencyGoalEur = new Decimal(0),
+    missingCurrencies,
+  } = params;
   let totalIncome = new Decimal(0);
   let totalExpense = new Decimal(0);
 
@@ -172,6 +186,13 @@ export function computeFinancialHealth(params: {
       ? Decimal.max(0, new Decimal(liquidAssetsEur)).div(avgMonthlyExpense).toFixed(1)
       : null;
 
+  const unallocatedLiquid =
+    liquidAssetsEur !== null ? Decimal.max(0, new Decimal(liquidAssetsEur).minus(earmarkedGoalsEur)) : null;
+  const unallocatedRunwayMonths =
+    unallocatedLiquid !== null && avgMonthlyExpense.gt(0)
+      ? unallocatedLiquid.div(avgMonthlyExpense).toFixed(1)
+      : null;
+
   return {
     months: months.length,
     totalIncomeEur: toMoneyString(round2(totalIncome)),
@@ -179,8 +200,12 @@ export function computeFinancialHealth(params: {
     totalSavedEur: toMoneyString(totalSaved),
     averageSavingsRatePct,
     liquidAssetsEur,
+    earmarkedGoalsEur: toMoneyString(round2(earmarkedGoalsEur)),
+    emergencyGoalEur: toMoneyString(round2(emergencyGoalEur)),
+    unallocatedLiquidEur: unallocatedLiquid !== null ? toMoneyString(round2(unallocatedLiquid)) : null,
     avgMonthlyExpenseEur: toMoneyString(avgMonthlyExpense),
     emergencyRunwayMonths,
+    unallocatedRunwayMonths,
     missingCurrencies,
     series,
   };

@@ -20,6 +20,7 @@ const groups: SettingsGroup[] = [
     { name: 'settings-categories', label: 'categories.title' },
     { name: 'settings-transaction-rules', label: 'transactionRules.title' },
     { name: 'settings-recurring', label: 'recurring.title' },
+    { name: 'settings-savings-goals', label: 'savingsGoals.title' },
   ] },
   { title: 'shell.catalogue', sections: [
     { name: 'settings-catalogue', label: 'nav.products' },
