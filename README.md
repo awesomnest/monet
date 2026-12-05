@@ -161,7 +161,7 @@ CI also runs the API integration suite inside a Docker network with **no interne
 
 - **Backend:** NestJS 12 (TypeScript, ESM), Prisma 7, PostgreSQL 16, Redis 7, BullMQ
 - **Frontend:** Vue 3, Vite 8, Pinia, Vue Router, vue-i18n (EN/SK), ECharts, TanStack Table, Reka UI, `zxing-wasm` PWA
-- **Architecture docs & diagrams:** [docs/architecture/README.md](docs/architecture/README.md) · [Changelog](CHANGELOG.md)
+- **Architecture docs & diagrams:** [docs/architecture/README.md](docs/architecture/README.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
 
 ---
 
