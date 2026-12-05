@@ -55,6 +55,7 @@ function serializePreferences(row: NotificationPreferenceFlags | null): Notifica
     backupFailures: row.backupFailures,
     receiptInbox: row.receiptInbox,
     shoppingAtShop: row.shoppingAtShop,
+    billReminders: row.billReminders,
     quietHoursStart: row.quietHoursStart,
     quietHoursEnd: row.quietHoursEnd,
   };
@@ -123,6 +124,7 @@ export class NotificationsService {
       backupFailures: dto.backupFailures ?? current.backupFailures,
       receiptInbox: dto.receiptInbox ?? current.receiptInbox,
       shoppingAtShop: dto.shoppingAtShop ?? current.shoppingAtShop,
+      billReminders: dto.billReminders ?? current.billReminders,
       quietHoursStart: nextStart ?? null,
       quietHoursEnd: nextEnd ?? null,
     };

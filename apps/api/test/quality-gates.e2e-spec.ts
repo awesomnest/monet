@@ -560,6 +560,49 @@ describe('MVP quality gates', () => {
       status: 200,
     });
 
+    const recRule = await auditWrite('POST /recurring-rules', 'recurring_rule.create', {
+      data: {
+        name: 'Quality Gate Recurring',
+        frequency: 'MONTHLY',
+        nextRunOn: '2026-06-01',
+        bookingMode: 'APPROVE_IN_INBOX',
+        type: 'EXPENSE',
+        accountId: account.id,
+        amount: '19.99',
+      },
+      status: 201,
+    });
+    await auditWrite('PUT /recurring-rules/:id', 'recurring_rule.update', {
+      id: recRule.id,
+      data: { amount: '21.00' },
+      status: 200,
+    });
+    await auditWrite('POST /recurring-rules/:id/run-now', 'recurring_occurrence.book', {
+      path: `/recurring-rules/${recRule.id}/run-now`,
+      status: 200,
+    });
+    const pendingApprove = await prisma.recurringOccurrence.create({
+      data: { ruleId: recRule.id, dueOn: new Date('2026-07-01'), status: 'PENDING', amount: '21.00' },
+    });
+    await auditWrite('POST /recurring-rules/occurrences/:id/approve', 'recurring_occurrence.approve', {
+      id: pendingApprove.id,
+      path: `/recurring-rules/occurrences/${pendingApprove.id}/approve`,
+      data: {},
+      status: 200,
+    });
+    const pendingSkip = await prisma.recurringOccurrence.create({
+      data: { ruleId: recRule.id, dueOn: new Date('2026-08-01'), status: 'PENDING', amount: '21.00' },
+    });
+    await auditWrite('POST /recurring-rules/occurrences/:id/skip', 'recurring_occurrence.skip', {
+      id: pendingSkip.id,
+      path: `/recurring-rules/occurrences/${pendingSkip.id}/skip`,
+      status: 200,
+    });
+    await auditWrite('DELETE /recurring-rules/:id', 'recurring_rule.delete', {
+      id: recRule.id,
+      status: 200,
+    });
+
     expect([...observed].sort(), 'Every financial write route needs a successful mutation and audit assertion')
       .toEqual(financialWriteRoutes(app));
   }, 20_000);

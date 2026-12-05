@@ -22,6 +22,17 @@ export interface PredictionLoanObligation {
   paidThisMonth: boolean;
 }
 
+export interface PredictionScheduledObligation {
+  ruleId: string;
+  name: string;
+  categoryId: string | null;
+  categoryNameEn: string | null;
+  categoryNameSk: string | null;
+  expectedAmountEur: Decimal;
+  expectedDay: number | null;
+  paidThisMonth: boolean;
+}
+
 export interface PredictionBudgetInput {
   categoryId: string;
   nameEn: string;
@@ -33,7 +44,7 @@ export interface PredictionBudgetInput {
 export interface RecurringExpenseItem {
   key: string;
   label: string;
-  source: 'DETECTED' | 'LOAN';
+  source: 'DETECTED' | 'LOAN' | 'SCHEDULED';
   categoryId: string | null;
   categoryNameEn: string | null;
   categoryNameSk: string | null;
@@ -122,8 +133,9 @@ export function computePredictionsReport(params: {
   transactions: PredictionTxRow[];
   loans: PredictionLoanObligation[];
   budgets: PredictionBudgetInput[];
+  scheduled?: PredictionScheduledObligation[];
 }): PredictionsReport {
-  const { today, horizonMonths, transactions, loans, budgets } = params;
+  const { today, horizonMonths, transactions, loans, budgets, scheduled = [] } = params;
   const currentMonth = today.slice(0, 7);
   const daysInMonth = daysInCalendarMonth(currentMonth);
   const elapsedDays = Math.min(daysInMonth, Math.max(1, Number(today.slice(8, 10))));
@@ -251,6 +263,22 @@ export function computePredictionsReport(params: {
       occurrences: 6,
       expectedDay: null,
       paidThisMonth: loan.paidThisMonth,
+    });
+  }
+
+  for (const item of scheduled) {
+    if (item.expectedAmountEur.lte(0)) continue;
+    recurring.push({
+      key: `rule:${item.ruleId}`,
+      label: item.name,
+      source: 'SCHEDULED',
+      categoryId: item.categoryId,
+      categoryNameEn: item.categoryNameEn,
+      categoryNameSk: item.categoryNameSk,
+      expectedAmountEur: toMoneyString(round2(item.expectedAmountEur)),
+      occurrences: 1,
+      expectedDay: item.expectedDay,
+      paidThisMonth: item.paidThisMonth,
     });
   }
 

@@ -63,6 +63,11 @@ export class UpdateNotificationPreferencesDto {
   @IsBoolean()
   shoppingAtShop?: boolean;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  billReminders?: boolean;
+
   @ApiPropertyOptional({ nullable: true, example: '22:00' })
   @IsOptional()
   @IsString()

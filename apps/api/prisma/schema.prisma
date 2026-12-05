@@ -164,6 +164,7 @@ enum InboxItemType {
   RECEIPT_TOTAL_MISMATCH
   ACCOUNT_REQUIRED
   UNREADABLE_QR
+  RECURRING_DUE
 }
 
 enum PriceAlertRuleKind {
@@ -208,6 +209,7 @@ model User {
   notificationItems      NotificationItem[]
   shoppingSessions       ShoppingSession[]
   transactionRules       TransactionRule[]
+  recurringRules         RecurringRule[]
 
   @@map("users")
 }
@@ -237,6 +239,8 @@ model Person {
   transactionTemplates TransactionTemplate[] @relation("TemplateBeneficiary")
   paidTransactionTemplates TransactionTemplate[] @relation("TemplatePayer")
   transactionRules     TransactionRule[]
+  recurringRules       RecurringRule[] @relation("RecurringBeneficiary")
+  paidRecurringRules   RecurringRule[] @relation("RecurringPayer")
 
   @@map("persons")
 }
@@ -320,6 +324,9 @@ model Account {
   balanceAdjustments BalanceAdjustment[]
   transactionTemplates TransactionTemplate[]
   transactionRules TransactionRule[]
+  recurringRules       RecurringRule[] @relation("RecurringAccount")
+  incomingRecurringRules RecurringRule[] @relation("RecurringToAccount")
+  loanRecurringRules   RecurringRule[] @relation("RecurringLoanAccount")
 
   @@map("accounts")
 }
@@ -355,6 +362,7 @@ model Category {
   priceAlertRules      PriceAlertRule[]
   serviceFoodCategory  ServiceFoodCategory?
   transactionRules     TransactionRule[]
+  recurringRules       RecurringRule[]
 
   @@index([parentId])
   @@map("categories")
@@ -431,6 +439,7 @@ model IncomeSource {
   transactions Transaction[]
   templates    TransactionTemplate[]
   transactionRules TransactionRule[]
+  recurringRules   RecurringRule[]
 
   @@unique([accountId, id])
   @@map("income_sources")
@@ -452,6 +461,7 @@ model PaymentInstrument {
   receipts             Receipt[]
   receiptImportBatches ReceiptImportBatch[]
   templates            TransactionTemplate[]
+  recurringRules       RecurringRule[]
 
   @@unique([accountId, id])
   @@map("payment_instruments")
@@ -487,6 +497,7 @@ model TransactionTemplate {
   payer             Person?            @relation("TemplatePayer", fields: [payerPersonId], references: [id], onDelete: SetNull)
   category          Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   beneficiary       Person?            @relation("TemplateBeneficiary", fields: [beneficiaryId], references: [id], onDelete: SetNull)
+  recurringRules    RecurringRule[]
 
   @@map("transaction_templates")
 }
@@ -1094,6 +1105,7 @@ enum NotificationKind {
   BACKUP_FAILURE
   RECEIPT_ATTENTION
   SHOPPING_REQUEST
+  BILL_DUE
   SYSTEM_TEST
 }
 
@@ -1128,6 +1140,7 @@ model NotificationPreference {
   backupFailures  Boolean  @default(true) @map("backup_failures")
   receiptInbox    Boolean  @default(true) @map("receipt_inbox")
   shoppingAtShop  Boolean  @default(true) @map("shopping_at_shop")
+  billReminders   Boolean  @default(true) @map("bill_reminders")
   quietHoursStart String?  @map("quiet_hours_start") @db.VarChar(5)
   quietHoursEnd   String?  @map("quiet_hours_end") @db.VarChar(5)
   updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -1262,4 +1275,94 @@ model TransactionRule {
   @@index([accountId])
   @@map("transaction_rules")
 }
+
+enum RecurringFrequency {
+  WEEKLY
+  MONTHLY
+  QUARTERLY
+  YEARLY
+}
+
+enum RecurringBookingMode {
+  APPROVE_IN_INBOX
+  AUTO_BOOK
+}
+
+enum RecurringOccurrenceStatus {
+  PENDING
+  BOOKED
+  SKIPPED
+}
+
+/// Scheduled recurring income, expense, transfer, or loan-payment rule (#23).
+model RecurringRule {
+  id                  String               @id @default(uuid(7)) @db.Uuid
+  name                String               @db.VarChar(120)
+  frequency           RecurringFrequency
+  interval            Int                  @default(1)
+  dayOfMonth          Int?                 @map("day_of_month")
+  dayOfWeek           Int?                 @map("day_of_week")
+  nextRunOn           DateTime             @map("next_run_on") @db.Date
+  endOn               DateTime?            @map("end_on") @db.Date
+  reminderDaysBefore  Int                  @default(3) @map("reminder_days_before")
+  bookingMode         RecurringBookingMode @default(APPROVE_IN_INBOX) @map("booking_mode")
+  isActive            Boolean              @default(true) @map("is_active")
+  type                TransactionType
+  accountId           String               @map("account_id") @db.Uuid
+  toAccountId         String?              @map("to_account_id") @db.Uuid
+  loanAccountId       String?              @map("loan_account_id") @db.Uuid
+  templateId          String?              @map("template_id") @db.Uuid
+  amount              Decimal              @db.Decimal(14, 2)
+  principalAmount     Decimal?             @map("principal_amount") @db.Decimal(14, 2)
+  interestAmount      Decimal?             @map("interest_amount") @db.Decimal(14, 2)
+  currency            Currency
+  categoryId          String?              @map("category_id") @db.Uuid
+  incomeSourceId      String?              @map("income_source_id") @db.Uuid
+  paymentInstrumentId String?              @map("payment_instrument_id") @db.Uuid
+  payerPersonId       String?              @map("payer_person_id") @db.Uuid
+  beneficiaryId       String?              @map("beneficiary_id") @db.Uuid
+  description         String?              @db.VarChar(500)
+  createdBy           String               @map("created_by") @db.Uuid
+  createdAt           DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt           DateTime?            @map("deleted_at") @db.Timestamptz(3)
+
+  account           Account               @relation("RecurringAccount", fields: [accountId], references: [id], onDelete: Restrict)
+  toAccount         Account?              @relation("RecurringToAccount", fields: [toAccountId], references: [id], onDelete: Restrict)
+  loanAccount       Account?              @relation("RecurringLoanAccount", fields: [loanAccountId], references: [id], onDelete: Restrict)
+  template          TransactionTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  category          Category?             @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  incomeSource      IncomeSource?         @relation(fields: [incomeSourceId], references: [id], onDelete: SetNull)
+  paymentInstrument PaymentInstrument?    @relation(fields: [paymentInstrumentId], references: [id], onDelete: SetNull)
+  payer             Person?               @relation("RecurringPayer", fields: [payerPersonId], references: [id], onDelete: SetNull)
+  beneficiary       Person?               @relation("RecurringBeneficiary", fields: [beneficiaryId], references: [id], onDelete: SetNull)
+  creator           User                  @relation(fields: [createdBy], references: [id], onDelete: Restrict)
+  occurrences       RecurringOccurrence[]
+
+  @@index([isActive, nextRunOn])
+  @@index([accountId])
+  @@map("recurring_rules")
+}
+
+/// Idempotent occurrence log for a RecurringRule (one row per rule + due_on date).
+model RecurringOccurrence {
+  id                 String                    @id @default(uuid(7)) @db.Uuid
+  ruleId             String                    @map("rule_id") @db.Uuid
+  dueOn              DateTime                  @map("due_on") @db.Date
+  status             RecurringOccurrenceStatus @default(PENDING)
+  amount             Decimal                   @db.Decimal(14, 2)
+  transactionId      String?                   @map("transaction_id") @db.Uuid
+  loanPaymentGroupId String?                   @map("loan_payment_group_id") @db.Uuid
+  inboxItemId        String?                   @map("inbox_item_id") @db.Uuid
+  processedAt        DateTime?                 @map("processed_at") @db.Timestamptz(3)
+  createdAt          DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  rule RecurringRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([ruleId, dueOn])
+  @@index([status, dueOn])
+  @@map("recurring_occurrences")
+}
+
 

@@ -9,10 +9,11 @@ import { InboxAiController } from '../inbox/inbox-ai.controller.js';
 import { InboxModule } from '../inbox/inbox.module.js';
 import { ReceiptBatchesController } from '../receipts/receipt-batches.controller.js';
 import { ReceiptsModule } from '../receipts/receipts.module.js';
+import { RecurringModule } from '../recurring/recurring.module.js';
 import { QueueService } from './queue.service.js';
 
 @Module({
-  imports: [ReceiptsModule, InboxModule, ExchangeRatesModule],
+  imports: [ReceiptsModule, InboxModule, ExchangeRatesModule, RecurringModule],
   controllers: [ReceiptBatchesController, BackupsController, InboxAiController],
   providers: [QueueService, BackupsService, AiSuggestionsService, AiCheckRealtimeService, AiCheckSocketService],
   exports: [QueueService, AiCheckRealtimeService],
