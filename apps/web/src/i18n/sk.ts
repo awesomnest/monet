@@ -1781,4 +1781,9 @@ export default {
       expired: 'Po záruke',
     },
   },
+  annualExport: {
+    year: 'Rok exportu',
+    download: 'Ročný ZIP balík',
+    print: 'Tlačiť prehľad',
+  },
 }

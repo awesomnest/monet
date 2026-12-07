@@ -1781,4 +1781,9 @@ export default {
       expired: 'Expired',
     },
   },
+  annualExport: {
+    year: 'Export year',
+    download: 'Annual ZIP pack',
+    print: 'Print report',
+  },
 }

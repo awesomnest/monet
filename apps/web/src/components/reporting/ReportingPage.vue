@@ -249,13 +249,56 @@ async function exportReport() {
     exporting.value = false
   }
 }
+
+const annualYear = ref(new Date().getFullYear())
+const exportingAnnual = ref(false)
+async function exportAnnualPack() {
+  if (exportingAnnual.value) return
+  exportingAnnual.value = true
+  exportError.value = ''
+  try {
+    const year = Math.min(2100, Math.max(2000, Number(annualYear.value) || new Date().getFullYear()))
+    const blob = await apiCsv(`/reports/annual-export?year=${year}&locale=${locale.value}`)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `monet-annual-pack-${year}.zip`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 0)
+  } catch (cause) {
+    exportError.value = errorText(cause, t)
+  } finally {
+    exportingAnnual.value = false
+  }
+}
+
+function printReport() {
+  window.print()
+}
 </script>
 
 <template>
   <section class="monet-workspace reporting-page">
     <header class="monet-toolbar reporting-header">
       <h1>{{ t(dashboard ? 'nav.dashboard' : 'nav.reports') }}</h1>
-      <div class="monet-actions">
+      <div class="monet-actions no-print">
+        <template v-if="!dashboard">
+          <input
+            v-model.number="annualYear"
+            type="number"
+            min="2000"
+            max="2100"
+            class="monet-input"
+            style="width: 5.5rem"
+            :aria-label="t('annualExport.year')"
+          />
+          <button type="button" class="monet-button" :disabled="exportingAnnual" @click="exportAnnualPack">
+            {{ t('annualExport.download') }}
+          </button>
+          <button type="button" class="monet-button monet-button--quiet" @click="printReport">
+            {{ t('annualExport.print') }}
+          </button>
+        </template>
         <ReportMonth v-if="dashboard || grouping" v-model="month" :maximum="latest" />
         <UiDialog v-if="!showingStandalonePanel" v-model="filterOpen" :title="t('reporting.filters')" placement="editor">
           <template #trigger>
