@@ -38,6 +38,7 @@ const customMapping = ref<Partial<StatementColumnMapping>>({})
 const preview = ref<StatementPreview | null>(null)
 const selectedRows = ref<Set<number>>(new Set())
 const rowCategories = ref<Record<number, string | null>>({})
+const rememberRuleRows = ref<Set<number>>(new Set())
 const affectsBalance = ref(true)
 const applyClosingBalance = ref(false)
 const defaultCardId = ref<string | null>(null)
@@ -128,7 +129,12 @@ async function runPreview(useCustomMapping = false): Promise<void> {
     customMapping.value = { ...res.mapping }
     affectsBalance.value = res.account.defaultAffectsBalance
     applyClosingBalance.value = false
-    rowCategories.value = {}
+    const prefilled: Record<number, string | null> = {}
+    for (const r of res.rows) {
+      if (r.suggestedRule?.categoryId) prefilled[r.rowNumber] = r.suggestedRule.categoryId
+    }
+    rowCategories.value = prefilled
+    rememberRuleRows.value = new Set()
     selectedRows.value = new Set(
       res.rows.filter((r) => r.status === 'NEW' && !r.currencyMismatch).map((r) => r.rowNumber),
     )
@@ -159,6 +165,13 @@ function toggleRow(row: StatementPreviewRow): void {
   if (next.has(row.rowNumber)) next.delete(row.rowNumber)
   else next.add(row.rowNumber)
   selectedRows.value = next
+}
+
+function toggleRememberRule(rowNumber: number): void {
+  const next = new Set(rememberRuleRows.value)
+  if (next.has(rowNumber)) next.delete(rowNumber)
+  else next.add(rowNumber)
+  rememberRuleRows.value = next
 }
 
 function selectAllNew(): void {
@@ -193,14 +206,26 @@ async function commit(): Promise<void> {
   try {
     const res = await commitStatementImport(accountId.value, {
       affectsBalance: affectsBalance.value,
-      rows: chosenRows.value.map((r) => ({
-        occurredOn: r.occurredOn,
-        type: r.type,
-        amount: r.amount,
-        description: r.description || null,
-        categoryId: rowCategories.value[r.rowNumber] ?? null,
-        ...(r.type === 'EXPENSE' ? { paymentInstrumentId: defaultCardId.value, payerPersonId: defaultPayerId.value } : {}),
-      })),
+      rows: chosenRows.value.map((r) => {
+        const chosenCategory = rowCategories.value[r.rowNumber] ?? null
+        const remember = rememberRuleRows.value.has(r.rowNumber) && chosenCategory
+        const ruleField = r.counterparty ? 'COUNTERPARTY' as const : 'DESCRIPTION' as const
+        const rulePattern = (r.counterparty || r.description || '').trim().slice(0, 200)
+        return {
+          occurredOn: r.occurredOn,
+          type: r.type,
+          amount: r.amount,
+          description: (r.suggestedRule?.cleanDescription ?? r.description) || null,
+          categoryId: chosenCategory,
+          incomeSourceId: r.suggestedRule?.incomeSourceId ?? null,
+          beneficiaryId: r.suggestedRule?.beneficiaryId ?? null,
+          eventId: r.suggestedRule?.eventId ?? null,
+          ...(r.type === 'EXPENSE' ? { paymentInstrumentId: defaultCardId.value, payerPersonId: defaultPayerId.value } : {}),
+          ...(remember && rulePattern
+            ? { rememberRule: { name: rulePattern.slice(0, 120), field: ruleField, matchMode: 'CONTAINS' as const, pattern: rulePattern } }
+            : {}),
+        }
+      }),
       reconcileBalance:
         applyClosingBalance.value && preview.value.closingBalance
           ? { date: preview.value.closingBalance.date, bankBalance: preview.value.closingBalance.bankBalance }
@@ -391,6 +416,9 @@ onMounted(() => {
                   <small v-if="row.match" class="monet-muted">
                     {{ [row.match.occurredOn, row.match.merchantName ?? row.match.description].filter(Boolean).join(' · ') }}
                   </small>
+                  <span v-if="row.suggestedRule" class="monet-status">
+                    {{ t('transactionRules.matchedBadge', { name: row.suggestedRule.ruleName }) }}
+                  </span>
                 </div>
                 <UiPicker
                   v-if="selectedRows.has(row.rowNumber) && categoryOptions.length"
@@ -401,6 +429,18 @@ onMounted(() => {
                   :disabled="committing"
                   @update:model-value="(v) => { rowCategories = { ...rowCategories, [row.rowNumber]: v as string | null } }"
                 />
+                <label
+                  v-if="selectedRows.has(row.rowNumber) && rowCategories[row.rowNumber] && !row.suggestedRule && (row.counterparty || row.description)"
+                  class="monet-check"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="rememberRuleRows.has(row.rowNumber)"
+                    :disabled="committing"
+                    @change="toggleRememberRule(row.rowNumber)"
+                  />
+                  <small>{{ t('transactionRules.rememberRule') }}</small>
+                </label>
               </div>
               <strong class="statement-row__amount monet-number">
                 {{ row.type === 'EXPENSE' ? '−' : '+' }}{{ money(row.amount, row.currency) }}

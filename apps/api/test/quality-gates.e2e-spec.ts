@@ -36,6 +36,7 @@ const nonFinancialWrites = new Set([
   'POST /catalogue-sync/resolve-preview', 'POST /catalogue-sync/share-preview',
   // Statement CSV & AI leaflet previews parse in memory and never write to the ledger.
   'POST /accounts/:id/statement-imports/preview',
+  'POST /transaction-rules/test',
   'POST /leaflets/extract-preview',
   // User-scoped notification preferences, push subscriptions, read state, and ephemeral shopping presence.
   'PUT /notifications/preferences',
@@ -537,6 +538,69 @@ describe('MVP quality gates', () => {
     await auditWrite('POST /inbox/:id/dismiss', 'inbox_item.dismiss', { id: toDismiss.id, status: 200 });
     await auditWrite('POST /inbox/bulk-resolve', 'inbox_item.resolve', {
       data: { ids: [toBulkResolve.id] }, auditId: toBulkResolve.id,
+    });
+
+    const txRule = await auditWrite('POST /transaction-rules', 'transaction_rule.create', {
+      data: {
+        name: 'Quality Gate Rule',
+        field: 'DESCRIPTION',
+        matchMode: 'CONTAINS',
+        pattern: 'LIDL',
+        cleanDescription: 'Lidl',
+      },
+      status: 201,
+    });
+    await auditWrite('PUT /transaction-rules/:id', 'transaction_rule.update', {
+      id: txRule.id,
+      data: { priority: 25 },
+      status: 200,
+    });
+    await auditWrite('DELETE /transaction-rules/:id', 'transaction_rule.delete', {
+      id: txRule.id,
+      status: 200,
+    });
+
+    const recRule = await auditWrite('POST /recurring-rules', 'recurring_rule.create', {
+      data: {
+        name: 'Quality Gate Recurring',
+        frequency: 'MONTHLY',
+        nextRunOn: '2026-06-01',
+        bookingMode: 'APPROVE_IN_INBOX',
+        type: 'EXPENSE',
+        accountId: account.id,
+        amount: '19.99',
+      },
+      status: 201,
+    });
+    await auditWrite('PUT /recurring-rules/:id', 'recurring_rule.update', {
+      id: recRule.id,
+      data: { amount: '21.00' },
+      status: 200,
+    });
+    await auditWrite('POST /recurring-rules/:id/run-now', 'recurring_occurrence.book', {
+      path: `/recurring-rules/${recRule.id}/run-now`,
+      status: 200,
+    });
+    const pendingApprove = await prisma.recurringOccurrence.create({
+      data: { ruleId: recRule.id, dueOn: new Date('2026-07-01'), status: 'PENDING', amount: '21.00' },
+    });
+    await auditWrite('POST /recurring-rules/occurrences/:id/approve', 'recurring_occurrence.approve', {
+      id: pendingApprove.id,
+      path: `/recurring-rules/occurrences/${pendingApprove.id}/approve`,
+      data: {},
+      status: 200,
+    });
+    const pendingSkip = await prisma.recurringOccurrence.create({
+      data: { ruleId: recRule.id, dueOn: new Date('2026-08-01'), status: 'PENDING', amount: '21.00' },
+    });
+    await auditWrite('POST /recurring-rules/occurrences/:id/skip', 'recurring_occurrence.skip', {
+      id: pendingSkip.id,
+      path: `/recurring-rules/occurrences/${pendingSkip.id}/skip`,
+      status: 200,
+    });
+    await auditWrite('DELETE /recurring-rules/:id', 'recurring_rule.delete', {
+      id: recRule.id,
+      status: 200,
     });
 
     expect([...observed].sort(), 'Every financial write route needs a successful mutation and audit assertion')

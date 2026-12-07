@@ -49,3 +49,12 @@ MONET includes built-in presets with automatic header detection plus a generic c
 - **Balance impact:** Choose whether newly imported lines affect the derived account balance or are saved as **Record only** (defaults to the account's setting).
 - **Closing balance reconciliation:** When the CSV contains a running balance column dated on or after the account's opening date, MONET shows an optional checkbox to apply the statement's closing balance in the same atomic transaction — creating one audited balance adjustment (equivalent to **Set balance**) if a difference remains after posting the imported rows.
 - **Privacy:** Uploaded CSV files are parsed strictly in server memory (up to 5 MB / 2,000 rows per import) and never written to disk.
+
+---
+
+## Auto-categorization rules
+
+- **Deterministic offline matching:** Under **Settings → Auto-categorization rules**, you can define priority-ordered rules that match incoming CSV rows by **Counterparty**, **Description**, or **IBAN** using **Contains**, **Exact**, or safe **Regex** patterns (optionally scoped to one account or transaction type).
+- **Preview suggestions:** Matching rules automatically pre-fill the category and optional clean description in the CSV preview and display a **Rule** badge.
+- **Remember rule:** When you manually assign a category to an unmatched row in the CSV preview, check **Remember rule for future CSV imports** to save a reusable rule atomically alongside the imported transactions.
+

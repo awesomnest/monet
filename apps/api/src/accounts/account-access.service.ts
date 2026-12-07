@@ -55,15 +55,17 @@ export class AccountAccessService {
 
   async inboxWhere(ids: string[], db: Prisma.TransactionClient = this.prisma): Promise<Prisma.InboxItemWhereInput> {
     const hidden = { accountId: { not: null, notIn: ids } };
-    const [receipts, lines, files] = await Promise.all([
+    const [receipts, lines, files, occurrences] = await Promise.all([
       db.receipt.findMany({ where: hidden, select: { id: true } }),
       db.receiptItem.findMany({ where: { receipt: hidden }, select: { id: true } }),
       db.receiptImportBatchItem.findMany({ where: { batch: hidden }, select: { id: true } }),
+      db.recurringOccurrence.findMany({ where: { rule: { accountId: { notIn: ids } } }, select: { id: true } }),
     ]);
     const blocked = [
       { entityType: 'RECEIPT', entityId: { in: receipts.map(({ id }) => id) } },
       { entityType: 'RECEIPT_ITEM', entityId: { in: lines.map(({ id }) => id) } },
       { entityType: 'UPLOAD_FILE', entityId: { in: files.map(({ id }) => id) } },
+      { entityType: 'RECURRING_OCCURRENCE', entityId: { in: occurrences.map(({ id }) => id) } },
     ];
     return { NOT: { OR: blocked } };
   }

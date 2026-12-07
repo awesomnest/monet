@@ -8,6 +8,7 @@ export type NotificationKind =
   | 'BACKUP_FAILURE'
   | 'RECEIPT_ATTENTION'
   | 'SHOPPING_REQUEST'
+  | 'BILL_DUE'
   | 'SYSTEM_TEST'
 
 export interface NotificationPreferences {
@@ -20,6 +21,7 @@ export interface NotificationPreferences {
   backupFailures: boolean
   receiptInbox: boolean
   shoppingAtShop: boolean
+  billReminders?: boolean
   quietHoursStart: string | null
   quietHoursEnd: string | null
 }

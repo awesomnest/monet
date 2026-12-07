@@ -160,8 +160,9 @@ describe('background jobs (integration)', () => {
     expect(await backupQueue.getJobSchedulers()).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'daily-backup', pattern: '0 3 * * *', tz: 'Europe/Bratislava' }),
       expect.objectContaining({ key: 'cleanup-refresh-tokens', pattern: '0 4 * * *', tz: 'Europe/Bratislava' }),
+      expect.objectContaining({ key: 'process-recurring-rules', pattern: '0 6 * * *', tz: 'Europe/Bratislava' }),
     ]));
-    expect(await backupQueue.getJobSchedulersCount()).toBe(2);
+    expect(await backupQueue.getJobSchedulersCount()).toBe(3);
 
     const expiredAt = new Date(Date.now() - 60_000);
     const activeUntil = new Date(Date.now() + 60_000);

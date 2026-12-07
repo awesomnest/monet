@@ -18,6 +18,8 @@ const groups: SettingsGroup[] = [
     { name: 'settings-accounts', label: 'accounts.title' },
     { name: 'settings-persons', label: 'users.personsTab' },
     { name: 'settings-categories', label: 'categories.title' },
+    { name: 'settings-transaction-rules', label: 'transactionRules.title' },
+    { name: 'settings-recurring', label: 'recurring.title' },
   ] },
   { title: 'shell.catalogue', sections: [
     { name: 'settings-catalogue', label: 'nav.products' },
