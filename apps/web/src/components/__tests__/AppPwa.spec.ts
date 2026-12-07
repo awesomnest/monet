@@ -30,6 +30,7 @@ async function mountApp(path = '/login') {
       { path: '/budgets', name: 'budgets', component: { template: '<div>Budgets</div>' } },
       { path: '/reports', name: 'reports', component: { template: '<div>Reports</div>' } },
       { path: '/shopping', name: 'shopping', component: { template: '<div>Shopping</div>' } },
+      { path: '/pocket-money', name: 'pocket-money', component: { template: '<div>PocketMoney</div>' } },
       { path: '/events', name: 'events', component: { template: '<div>Events</div>' } },
       { path: '/tags', name: 'tags', component: { template: '<div>Tags</div>' } },
       { path: '/warranties', name: 'warranties', component: { template: '<div>Warranties</div>' } },

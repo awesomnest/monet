@@ -25,6 +25,7 @@ const router = createRouter({
     // Open to every role, including CHILD: uploading and requesting items on active shopping lists.
     { path: '/upload', name: 'upload', component: () => import('@/views/UploadView.vue'), meta: { upload: true } },
     { path: '/shopping', name: 'shopping', component: () => import('@/views/ShoppingListsView.vue') },
+    { path: '/pocket-money', name: 'pocket-money', component: () => import('@/views/PocketMoneyView.vue') },
     // Open to every role: CHILD and other non-money users manage their own alerts here.
     { path: '/notifications', name: 'notifications', component: () => import('@/components/NotificationsPanel.vue'), props: { standalone: true } },
     { path: '/products', name: 'products', redirect: { name: 'settings-catalogue' } },

@@ -1786,4 +1786,14 @@ export default {
     download: 'Annual ZIP pack',
     print: 'Print report',
   },
+  pocketMoney: {
+    title: 'Pocket money',
+    subtitle: 'Track your allowance, balance, and personal savings goals.',
+    empty: 'No pocket money account has been enabled yet.',
+    currentBalance: 'Current balance',
+    nextAllowance: 'Next allowance',
+    myGoals: 'My savings goals',
+    goalPlaceholder: 'What are you saving for?',
+    recentActivity: 'Recent activity',
+  },
 }
