@@ -1,10 +1,13 @@
 import { CurrentUser, type AuthUser } from '../auth/current-user.js';
 import { csvCell } from '../common/csv.js';
-import { Controller, Get, Header, Query } from '@nestjs/common';
+import { Controller, Get, Header, Query, Res, StreamableFile } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiOkResponse, ApiOperation } from '@nestjs/swagger';
 import { Roles } from '../auth/auth.guard.js';
+import { AnnualExportService } from './annual-export.service.js';
 import {
   AnalyticsQueryDto,
+  AnnualExportQueryDto,
   DashboardQueryDto,
   ComparisonQueryDto,
   ComparisonResponse,
@@ -32,7 +35,10 @@ const impactLabels = {
 @Controller()
 @Roles('ADMIN', 'ADULT')
 export class ReportingController {
-  constructor(private readonly reporting: ReportingService) {}
+  constructor(
+    private readonly reporting: ReportingService,
+    private readonly annualExport: AnnualExportService,
+  ) {}
 
   @Get('dashboard/summary')
   @Header('Cache-Control', 'no-store')
@@ -141,5 +147,20 @@ export class ReportingController {
             ]),
           ];
     return rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  }
+
+  @Get('reports/annual-export')
+  @Header('Content-Type', 'application/zip')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Download a permission-scoped annual ZIP pack of UTF-8 CSV reports' })
+  async exportAnnualPack(
+    @Query() query: AnnualExportQueryDto,
+    @CurrentUser() actor: AuthUser,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const year = query.year ?? new Date().getUTCFullYear();
+    const { filename, buffer } = await this.annualExport.buildAnnualPack(year, query.locale, actor.id);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return new StreamableFile(buffer);
   }
 }

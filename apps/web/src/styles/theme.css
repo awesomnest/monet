@@ -66,3 +66,31 @@ body {
     overscroll-behavior-y: contain;
   }
 }
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  .shell-rail,
+  .shell-header,
+  .shell-dock,
+  .shell-banners,
+  .no-print,
+  .monet-tabs,
+  .monet-actions button {
+    display: none !important;
+  }
+
+  .monet-panel,
+  .monet-card,
+  table,
+  tr {
+    break-inside: avoid;
+    box-shadow: none !important;
+    border-color: #d4d4d8 !important;
+  }
+}
+

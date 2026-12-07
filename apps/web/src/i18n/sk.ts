@@ -1781,4 +1781,19 @@ export default {
       expired: 'Po záruke',
     },
   },
+  annualExport: {
+    year: 'Rok exportu',
+    download: 'Ročný ZIP balík',
+    print: 'Tlačiť prehľad',
+  },
+  pocketMoney: {
+    title: 'Vreckové',
+    subtitle: 'Sleduj svoje vreckové, zostatok a osobné sporiace ciele.',
+    empty: 'Zatiaľ nemáš zapnutý žiadny účet na vreckové.',
+    currentBalance: 'Aktuálny zostatok',
+    nextAllowance: 'Ďalšie vreckové',
+    myGoals: 'Moje sporiace ciele',
+    goalPlaceholder: 'Na čo si sporíš?',
+    recentActivity: 'Posledné pohyby',
+  },
 }

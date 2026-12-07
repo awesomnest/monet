@@ -410,6 +410,22 @@ export class AnalyticsQueryDto {
   personId?: string;
 }
 
+export class AnnualExportQueryDto {
+  @ApiPropertyOptional({ minimum: 2000, maximum: 2100, example: 2026 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(2000)
+  @Max(2100)
+  year?: number;
+
+  @ApiPropertyOptional({ enum: ['en', 'sk'], default: 'en' })
+  @IsOptional()
+  @IsIn(['en', 'sk'])
+  locale: 'en' | 'sk' = 'en';
+}
+
+
 
 
 

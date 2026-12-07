@@ -303,6 +303,7 @@ model Account {
   othersAccess   AccountAccess @default(WRITE) @map("others_access")
   transferLabel  String?     @map("transfer_label") @db.VarChar(100)
   defaultAffectsBalance Boolean @default(true) @map("default_affects_balance")
+  isPocketMoney  Boolean     @default(false) @map("is_pocket_money")
   lenderName            String?  @map("lender_name") @db.VarChar(100)
   originalPrincipal     Decimal? @map("original_principal") @db.Decimal(14, 2)
   interestRatePct       Decimal? @map("interest_rate_pct") @db.Decimal(6, 4)

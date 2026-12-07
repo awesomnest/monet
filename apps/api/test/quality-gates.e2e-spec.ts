@@ -48,6 +48,8 @@ const nonFinancialWrites = new Set([
   'POST /notifications/read-all',
   'POST /shopping-lists/:id/shop-session',
   'DELETE /shopping-lists/:id/shop-session',
+  // CHILD-only endpoint; its audit entry is verified in pocket-money.e2e-spec.ts.
+  'POST /pocket-money/goals',
 ]);
 
 function routePaths(target: object): string[] {
@@ -633,6 +635,23 @@ describe('MVP quality gates', () => {
       id: warrantyItem!.id,
       path: `/receipt-items/${warrantyItem!.id}/warranty`,
       data: { warrantyMonths: 24, warrantyNote: 'Quality Gate Warranty' },
+      status: 200,
+    });
+
+    const cashAccount = await prisma.account.create({
+      data: {
+        name: `QG Cash ${runId.slice(0, 6)}`,
+        type: 'CASH',
+        currency: 'EUR',
+        openingBalance: '0.00',
+        openingDate: new Date('2026-01-01'),
+        othersAccess: 'WRITE',
+      },
+    });
+    await auditWrite('PUT /pocket-money/accounts/:id', 'account.pocket_money.update', {
+      id: cashAccount.id,
+      path: `/pocket-money/accounts/${cashAccount.id}`,
+      data: { isPocketMoney: true },
       status: 200,
     });
 

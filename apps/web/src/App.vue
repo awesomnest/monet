@@ -220,6 +220,13 @@ function requestLogout(): void {
           >
             {{ t(route.name === 'shopping' ? 'nav.upload' : 'nav.shopping') }}
           </RouterLink>
+          <RouterLink
+            v-if="canNavigate && !auth.canUseMoney && !auth.offlineMode && route.name !== 'pocket-money'"
+            class="monet-button monet-button--quiet"
+            :to="{ name: 'pocket-money' }"
+          >
+            {{ t('pocketMoney.title') }}
+          </RouterLink>
           <button
             v-if="showMoney"
             type="button"
