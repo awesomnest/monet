@@ -1761,4 +1761,24 @@ export default {
     unallocated: 'Nealokované: {amount}',
     empty: 'Zatiaľ nemáte žiadne sporiace ciele. Vytvorte si prvú obálku vyššie.',
   },
+  search: {
+    title: 'Rýchle vyhľadávanie (Cmd+K)',
+    placeholder: 'Hľadať transakcie, doklady, položky, obchodníkov, udalosti, štítky…',
+    receipts: 'Doklady',
+    items: 'Položky dokladov',
+    empty: 'Nenašli sa žiadne zhodné záznamy.',
+  },
+  warranties: {
+    title: 'Záručný trezor',
+    subtitle: 'Sledujte záruky jednotlivých položiek prepojené priamo s vašimi eKasa dokladmi.',
+    until: 'Záruka do {date}',
+    openReceipt: 'Otvoriť doklad',
+    empty: 'Zatiaľ nemáte žiadne položky so sledovanou zárukou.',
+    filters: {
+      all: 'Všetky',
+      active: 'Aktívne',
+      expiring: 'Čoskoro končia',
+      expired: 'Po záruke',
+    },
+  },
 }

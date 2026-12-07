@@ -31,6 +31,7 @@ const router = createRouter({
     { path: '/products/:id/prices', name: 'product-prices', component: () => import('@/views/ProductPricesView.vue'), props: true, meta: { money: true } },
     { path: '/events', name: 'events', component: () => import('@/views/EventsView.vue'), meta: { money: true } },
     { path: '/tags', name: 'tags', component: () => import('@/views/TagsView.vue'), meta: { money: true } },
+    { path: '/warranties', name: 'warranties', component: () => import('@/views/WarrantiesView.vue'), meta: { money: true } },
     { path: '/users', name: 'users', component: () => import('@/views/UsersView.vue'), meta: { admin: true } },
     {
       path: '/settings',

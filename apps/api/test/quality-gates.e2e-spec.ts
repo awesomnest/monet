@@ -628,6 +628,14 @@ describe('MVP quality gates', () => {
       status: 200,
     });
 
+    const warrantyItem = await prisma.receiptItem.findFirst({ where: { receiptId: receipt.id }, select: { id: true } });
+    await auditWrite('PUT /receipt-items/:id/warranty', 'receipt_item.warranty.update', {
+      id: warrantyItem!.id,
+      path: `/receipt-items/${warrantyItem!.id}/warranty`,
+      data: { warrantyMonths: 24, warrantyNote: 'Quality Gate Warranty' },
+      status: 200,
+    });
+
     expect([...observed].sort(), 'Every financial write route needs a successful mutation and audit assertion')
       .toEqual(financialWriteRoutes(app));
   }, 20_000);

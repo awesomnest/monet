@@ -1761,4 +1761,24 @@ export default {
     unallocated: 'Unallocated: {amount}',
     empty: 'No savings goals yet. Create your first sinking fund or emergency fund above.',
   },
+  search: {
+    title: 'Quick search (Cmd+K)',
+    placeholder: 'Search transactions, receipts, items, merchants, events, tags…',
+    receipts: 'Receipts',
+    items: 'Receipt items',
+    empty: 'No matching records found.',
+  },
+  warranties: {
+    title: 'Warranty Vault',
+    subtitle: 'Track item-level product warranties linked directly to your eKasa receipts.',
+    until: 'Warranty until {date}',
+    openReceipt: 'Open receipt',
+    empty: 'No items with warranty tracking yet.',
+    filters: {
+      all: 'All',
+      active: 'Active',
+      expiring: 'Expiring soon',
+      expired: 'Expired',
+    },
+  },
 }

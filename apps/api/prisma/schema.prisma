@@ -720,6 +720,9 @@ model ReceiptItem {
   beneficiaryId       String?         @map("beneficiary_id") @db.Uuid
   inheritsBeneficiary Boolean         @default(true) @map("inherits_beneficiary")
   eventId             String?         @map("event_id") @db.Uuid
+  warrantyMonths      Int?            @map("warranty_months")
+  warrantyUntil       DateTime?       @map("warranty_until") @db.Date
+  warrantyNote        String?         @map("warranty_note") @db.VarChar(200)
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -734,6 +737,7 @@ model ReceiptItem {
   @@unique([receiptId, position])
   @@index([productId])
   @@index([eventId])
+  @@index([warrantyUntil])
   @@map("receipt_items")
 }
 

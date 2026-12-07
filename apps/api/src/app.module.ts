@@ -22,6 +22,7 @@ import { ShoppingModule } from './shopping/shopping.module.js';
 import { LeafletsModule } from './leaflets/leaflets.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { RecurringModule } from './recurring/recurring.module.js';
+import { SearchModule } from './search/search.module.js';
 import { ServiceFoodModule } from './service-food/service-food.module.js';
 
 @Module({
@@ -49,6 +50,7 @@ import { ServiceFoodModule } from './service-food/service-food.module.js';
     LeafletsModule,
     NotificationsModule,
     RecurringModule,
+    SearchModule,
     ServiceFoodModule,
   ],
 })
