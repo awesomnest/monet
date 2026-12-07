@@ -8,6 +8,7 @@ Builds from `main` use version `0.4.1` with the full commit SHA as build metadat
 
 ### Added
 
+- Publish the public product roadmap in `ROADMAP.md` (linked from `README.md`) covering the `v0.5.0` and `v0.6.0` milestones (#22–#27): Bank CSV & Transaction Auto-Categorization Rules, Scheduled Recurring Transactions & Bill Reminders, Savings Goals / Sinking Funds, Unified Household Search (`Cmd+K`) & Warranty Vault, Annual Financial Export Pack & Printable Reports, and Child Pocket Money & Financial Literacy Mode.
 - Support `BACKUP_PASSPHRASE` as an optional environment-variable fallback (minimum 16 characters, validated in `env.ts` without logging secret values) when no mounted `BACKUP_PASSPHRASE_FILE` is present across `monet-deploy-migrate.mjs`, `BackupsService`, and `restore-cli.ts`; pass `BACKUP_PASSPHRASE` in `monet.yaml` and `compose.yaml`, auto-generate it in `scripts/init-env.sh --omv`, and document file-over-env precedence in `.env.example`, `deploy/README.md`, and `deploy/backup-restore.md`.
 
 ### Changed
