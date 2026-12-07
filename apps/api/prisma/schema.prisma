@@ -327,6 +327,7 @@ model Account {
   recurringRules       RecurringRule[] @relation("RecurringAccount")
   incomingRecurringRules RecurringRule[] @relation("RecurringToAccount")
   loanRecurringRules   RecurringRule[] @relation("RecurringLoanAccount")
+  savingsGoals         SavingsGoal[]
 
   @@map("accounts")
 }
@@ -719,6 +720,9 @@ model ReceiptItem {
   beneficiaryId       String?         @map("beneficiary_id") @db.Uuid
   inheritsBeneficiary Boolean         @default(true) @map("inherits_beneficiary")
   eventId             String?         @map("event_id") @db.Uuid
+  warrantyMonths      Int?            @map("warranty_months")
+  warrantyUntil       DateTime?       @map("warranty_until") @db.Date
+  warrantyNote        String?         @map("warranty_note") @db.VarChar(200)
   createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -733,6 +737,7 @@ model ReceiptItem {
   @@unique([receiptId, position])
   @@index([productId])
   @@index([eventId])
+  @@index([warrantyUntil])
   @@map("receipt_items")
 }
 
@@ -1364,5 +1369,26 @@ model RecurringOccurrence {
   @@index([status, dueOn])
   @@map("recurring_occurrences")
 }
+
+/// Virtual savings envelope / sinking fund inside a SAVINGS, CASH, or BANK account (#24).
+model SavingsGoal {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  accountId       String    @map("account_id") @db.Uuid
+  name            String    @db.VarChar(120)
+  targetAmount    Decimal   @map("target_amount") @db.Decimal(14, 2)
+  allocatedAmount Decimal   @default(0) @map("allocated_amount") @db.Decimal(14, 2)
+  targetDate      DateTime? @map("target_date") @db.Date
+  isEmergencyFund Boolean   @default(false) @map("is_emergency_fund")
+  sortOrder       Int       @default(0) @map("sort_order")
+  archivedAt      DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@index([accountId])
+  @@map("savings_goals")
+}
+
 
 

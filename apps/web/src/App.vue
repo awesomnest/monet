@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {
   ArrowRightLeft, CalendarDays, ChartColumn, CloudOff, Ellipsis, Inbox, Layers, LayoutDashboard,
-  RefreshCw, Settings, ShoppingCart, Tags,
+  RefreshCw, Search, Settings, ShieldCheck, ShoppingCart, Tags,
 } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { api } from '@/api/client'
 import CaptureAction from '@/components/CaptureAction.vue'
+import CommandSearchDialog from '@/components/CommandSearchDialog.vue'
 import NotificationBell from '@/components/NotificationBell.vue'
 import ShellLink from '@/components/ShellLink.vue'
 import UserMenu from '@/components/UserMenu.vue'
@@ -27,6 +28,7 @@ const router = useRouter()
 const { t } = useI18n()
 const userMenu = ref(false)
 const logoutConfirm = ref(false)
+const searchOpen = ref(false)
 const more = ref(false)
 const count = ref(0)
 const browserOnline = ref(typeof navigator === 'undefined' ? true : navigator.onLine)
@@ -52,6 +54,7 @@ const navigation = [
   { name: 'shopping', label: 'nav.shopping', icon: ShoppingCart },
   { name: 'events', label: 'nav.events', icon: CalendarDays },
   { name: 'tags', label: 'nav.tags', icon: Tags },
+  { name: 'warranties', label: 'warranties.title', icon: ShieldCheck },
 ]
 const dockNavigation = navigation.slice(0, 4)
 const moreNavigation = navigation.slice(4)
@@ -108,9 +111,17 @@ function applyAppUpdate(): void {
   pwa.applyUpdate()
 }
 
+function onGlobalKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && showMoney.value) {
+    event.preventDefault()
+    searchOpen.value = !searchOpen.value
+  }
+}
+
 onMounted(() => {
   window.addEventListener('online', onOnline)
   window.addEventListener('offline', onOffline)
+  window.addEventListener('keydown', onGlobalKeydown)
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -151,6 +162,7 @@ onUnmounted(() => {
   clearInterval(notificationTimer)
   window.removeEventListener('online', onOnline)
   window.removeEventListener('offline', onOffline)
+  window.removeEventListener('keydown', onGlobalKeydown)
   document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
@@ -208,11 +220,21 @@ function requestLogout(): void {
           >
             {{ t(route.name === 'shopping' ? 'nav.upload' : 'nav.shopping') }}
           </RouterLink>
+          <button
+            v-if="showMoney"
+            type="button"
+            class="monet-icon-button monet-button--quiet"
+            :aria-label="t('search.title')"
+            @click="searchOpen = true"
+          >
+            <Search :size="20" aria-hidden="true" />
+          </button>
           <RouterLink v-if="showMoney" class="monet-icon-button monet-button--quiet inbox-link" :to="{ name: 'inbox' }"
             :aria-label="count ? `${t('nav.inbox')}, ${t('inbox.openCount', count)}` : t('nav.inbox')">
             <Inbox :size="22" aria-hidden="true" />
             <span v-if="count" class="inbox-count" aria-hidden="true">{{ count > 99 ? '99+' : count }}</span>
           </RouterLink>
+          <CommandSearchDialog v-if="showMoney" v-model="searchOpen" />
           <NotificationBell v-if="showNotifications" :offline="isOffline" />
           <UserMenu
             v-model="userMenu"

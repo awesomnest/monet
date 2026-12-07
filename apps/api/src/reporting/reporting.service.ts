@@ -707,11 +707,33 @@ export class ReportingService {
             expenseEur: new Decimal(row.expenseEur),
           });
         }
+        const activeGoals = await db.savingsGoal.findMany({
+          where: { archivedAt: null, accountId: { in: scopedIds } },
+          select: { allocatedAmount: true, isEmergencyFund: true, account: { select: { currency: true } } },
+        });
+        let earmarkedGoalsEur = new Decimal(0);
+        let emergencyGoalEur = new Decimal(0);
+        const todayDate = new Date(`${today}T00:00:00Z`);
+        for (const goal of activeGoals) {
+          const raw = new Decimal(goal.allocatedAmount.toString());
+          if (raw.lte(0)) continue;
+          let eur = raw;
+          if (goal.account.currency !== 'EUR') {
+            const latest = await this.rates.latest(goal.account.currency, todayDate, db);
+            if (!latest) continue;
+            eur = round2(raw.div(latest.rate.toString()));
+          }
+          if (goal.isEmergencyFund) emergencyGoalEur = emergencyGoalEur.plus(eur);
+          else earmarkedGoalsEur = earmarkedGoalsEur.plus(eur);
+        }
+
         const financialHealth = computeFinancialHealth({
           months,
           currentMonth,
           monthlyCashFlow,
           liquidAssetsEur: liquidSummary.point.liquidEur,
+          earmarkedGoalsEur,
+          emergencyGoalEur,
           missingCurrencies: liquidSummary.point.missingCurrencies,
         });
 

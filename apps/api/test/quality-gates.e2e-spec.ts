@@ -603,6 +603,39 @@ describe('MVP quality gates', () => {
       status: 200,
     });
 
+    const goal = await auditWrite('POST /savings-goals', 'savings_goal.create', {
+      data: {
+        accountId: account.id,
+        name: 'Quality Gate Goal',
+        targetAmount: '1000.00',
+        allocatedAmount: '100.00',
+      },
+      status: 201,
+    });
+    await auditWrite('PUT /savings-goals/:id', 'savings_goal.update', {
+      id: goal.id,
+      data: { targetAmount: '1200.00' },
+      status: 200,
+    });
+    await auditWrite('POST /savings-goals/:id/allocate', 'savings_goal.allocate', {
+      id: goal.id,
+      path: `/savings-goals/${goal.id}/allocate`,
+      data: { delta: '50.00' },
+      status: 200,
+    });
+    await auditWrite('DELETE /savings-goals/:id', 'savings_goal.archive', {
+      id: goal.id,
+      status: 200,
+    });
+
+    const warrantyItem = await prisma.receiptItem.findFirst({ where: { receiptId: receipt.id }, select: { id: true } });
+    await auditWrite('PUT /receipt-items/:id/warranty', 'receipt_item.warranty.update', {
+      id: warrantyItem!.id,
+      path: `/receipt-items/${warrantyItem!.id}/warranty`,
+      data: { warrantyMonths: 24, warrantyNote: 'Quality Gate Warranty' },
+      status: 200,
+    });
+
     expect([...observed].sort(), 'Every financial write route needs a successful mutation and audit assertion')
       .toEqual(financialWriteRoutes(app));
   }, 20_000);
