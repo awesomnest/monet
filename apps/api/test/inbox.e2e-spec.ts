@@ -407,5 +407,51 @@ describe('MONET Inbox System (integration)', () => {
       expect(response.body).toMatchObject([{ id: missing, success: false }, { id: item.id, success: true }]);
       await as(adult).post('/inbox/bulk-resolve').send({ ids: [item.id], minimumConfidence: 0.9 }).expect(400);
     });
+
+    it('filters by bucket ALERTS vs PRODUCTS, exposes line context, supports bulk-dismiss, and lists recent item mappings', async () => {
+      const receipt = await importReceipt('Bucket & Dismiss Shop', 2, { withoutAccount: true });
+      const alertItem = await prisma.inboxItem.findUniqueOrThrow({
+        where: { type_entityId: { type: 'ACCOUNT_REQUIRED', entityId: receipt.id } },
+      });
+      const productItem = await prisma.inboxItem.findUniqueOrThrow({
+        where: { type_entityId: { type: 'UNKNOWN_PRODUCT', entityId: receipt.items[0].id } },
+      });
+
+      const alertsRes = await as(adult).get('/inbox?bucket=ALERTS').expect(200);
+      expect(alertsRes.body.items.some((entry: { id: string }) => entry.id === alertItem.id)).toBe(true);
+      expect(alertsRes.body.items.some((entry: { id: string }) => entry.id === productItem.id)).toBe(false);
+
+      const productsRes = await as(adult).get('/inbox?bucket=PRODUCTS').expect(200);
+      const loadedProduct = productsRes.body.items.find((entry: { id: string }) => entry.id === productItem.id);
+      expect(loadedProduct).toBeDefined();
+      expect(loadedProduct.context.normalizedGroupKey).toBeTruthy();
+
+      const cat = await prisma.category.create({ data: { nameSk: 'Test Omáčky', nameEn: 'Test Sauces' } });
+      await as(adult).post(`/inbox/${productItem.id}/resolve`).send({
+        newProduct: { name: 'Kečup e2e', categoryId: cat.id, defaultUnit: 'KG' },
+      }).expect(200);
+
+      const recentMappings = await as(adult).get('/item-mappings?recent=1&limit=5').expect(200);
+      expect(Array.isArray(recentMappings.body)).toBe(true);
+      expect(recentMappings.body.length).toBeGreaterThan(0);
+      expect(recentMappings.body[0].product).toHaveProperty('category');
+
+      const warning1 = await prisma.inboxItem.create({
+        data: { type: 'PRICE_WARNING', entityType: 'RECEIPT', entityId: receipt.id },
+      });
+      const warning2 = await prisma.inboxItem.create({
+        data: { type: 'PRICE_WARNING', entityType: 'RECEIPT', entityId: randomUUID() },
+      });
+      const dismissRes = await as(adult)
+        .post('/inbox/bulk-dismiss')
+        .send({ ids: [warning1.id, warning2.id] })
+        .expect(201);
+      expect(dismissRes.body).toMatchObject([
+        { id: warning1.id, success: true },
+        { id: warning2.id, success: true },
+      ]);
+      expect(await prisma.inboxItem.findUniqueOrThrow({ where: { id: warning1.id } })).toMatchObject({ status: 'DISMISSED' });
+    });
   });
 });
+

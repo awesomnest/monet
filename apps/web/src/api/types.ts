@@ -612,15 +612,48 @@ export interface InboxItem {
     name: string | null
     receiptId: string | null
     originalReceiptId: string | null
+    merchantId?: string | null
     merchantName: string | null
     occurredOn: string | null
     totalAmount: string | null
+    lineQuantity?: string | null
+    lineUnit?: string | null
+    lineTotalPrice?: string | null
+    normalizedGroupKey?: string | null
     suggestedProductName: string | null
     suggestedVariantName: string | null
     suggestedCategoryNameSk: string | null
     suggestedCategoryNameEn: string | null
     suggestedConfidence: number | null
   }
+}
+
+export interface CapturePreset {
+  id: string
+  label: string
+  accountId: string | null
+  paymentInstrumentId: string | null
+  payerPersonId: string | null
+  beneficiaryId: string | null
+  affectsBalance: boolean
+}
+
+export interface ItemMappingRecord {
+  id: string
+  merchantId: string | null
+  normalizedName: string
+  productId: string
+  productVariantId: string | null
+  source: 'MANUAL' | 'AI' | 'RULE'
+  updatedAt: string
+  merchant: { id: string; name: string } | null
+  product: {
+    id: string
+    name: string
+    brand: { id: string; name: string } | null
+    category?: { id: string; nameSk: string; nameEn: string } | null
+  }
+  productVariant: { id: string; name: string; sizeAmount: string; sizeUnit: string } | null
 }
 
 export interface InboxPage extends Page<InboxItem> {

@@ -10,8 +10,16 @@ export class ItemMappingsController {
   constructor(private readonly mappings: ItemMappingsService) {}
 
   @Get()
-  list(@Query('merchantId') merchantId?: string) {
-    return this.mappings.list(merchantId);
+  list(
+    @Query('merchantId') merchantId?: string,
+    @Query('recent') recent?: string,
+    @Query('limit') limit?: string,
+  ) {
+    const parsedLimit = limit && /^\d+$/.test(limit) ? Number(limit) : undefined;
+    return this.mappings.list(merchantId, {
+      recent: recent === '1' || recent === 'true',
+      limit: parsedLimit,
+    });
   }
 
   @Get(':id')

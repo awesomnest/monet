@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, HttpCode } from '@nestjs/common';
 import { Roles } from '../auth/auth.guard.js';
 import { type AuthUser, CurrentUser } from '../auth/current-user.js';
-import { BulkResolveInboxDto, InboxQueryDto, ResolveInboxDto } from './inbox.dto.js';
+import { BulkDismissInboxDto, BulkResolveInboxDto, InboxQueryDto, ResolveInboxDto } from './inbox.dto.js';
 import { InboxService } from './inbox.service.js';
 
 @Controller('inbox')
@@ -43,5 +43,10 @@ export class InboxController {
   @Post('bulk-resolve')
   bulkResolve(@Body() dto: BulkResolveInboxDto, @CurrentUser() actor: AuthUser) {
     return this.inbox.bulkResolve(dto, actor.id);
+  }
+
+  @Post('bulk-dismiss')
+  bulkDismiss(@Body() dto: BulkDismissInboxDto, @CurrentUser() actor: AuthUser) {
+    return this.inbox.bulkDismiss(dto, actor.id);
   }
 }

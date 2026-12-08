@@ -35,20 +35,25 @@ export class ItemMappingsService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(merchantId?: string) {
+  async list(merchantId?: string, options?: { recent?: boolean; limit?: number }) {
+    const take = options?.limit ? Math.max(1, Math.min(200, Math.trunc(options.limit))) : undefined;
     return this.prisma.itemMapping.findMany({
       where: merchantId ? { merchantId } : undefined,
       include: {
         merchant: true,
         product: {
-          include: { brand: true },
+          include: {
+            brand: true,
+            category: { select: { id: true, nameSk: true, nameEn: true } },
+          },
         },
         productVariant: true,
         confirmedUser: {
           select: { id: true, email: true },
         },
       },
-      orderBy: { normalizedName: 'asc' },
+      orderBy: options?.recent ? [{ updatedAt: 'desc' }, { id: 'desc' }] : [{ normalizedName: 'asc' }],
+      ...(take ? { take } : {}),
     });
   }
 

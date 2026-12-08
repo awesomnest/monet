@@ -22,6 +22,7 @@ const router = createRouter({
     { path: '/accounts', name: 'accounts', redirect: { name: 'settings-accounts' } },
     { path: '/receipts/:id', name: 'receipt', component: () => import('@/views/ReceiptDetailView.vue'), meta: { money: true } },
     { path: '/inbox', name: 'inbox', component: () => import('@/views/InboxView.vue'), meta: { money: true } },
+    { path: '/mapping', name: 'mapping', component: () => import('@/views/MappingView.vue'), meta: { money: true } },
     // Open to every role, including CHILD: uploading and requesting items on active shopping lists.
     { path: '/upload', name: 'upload', component: () => import('@/views/UploadView.vue'), meta: { upload: true } },
     { path: '/shopping', name: 'shopping', component: () => import('@/views/ShoppingListsView.vue') },

@@ -18,9 +18,12 @@ export const INBOX_TYPES = [
   'UNREADABLE_QR',
 ] as const;
 
+export const INBOX_BUCKETS = ['ALERTS', 'PRODUCTS'] as const;
+
 export class InboxQueryDto {
   @IsOptional() @IsEnum(INBOX_STATUSES) status?: (typeof INBOX_STATUSES)[number] = 'OPEN';
   @IsOptional() @IsEnum(INBOX_TYPES) type?: (typeof INBOX_TYPES)[number];
+  @IsOptional() @IsEnum(INBOX_BUCKETS) bucket?: (typeof INBOX_BUCKETS)[number];
   @IsOptional() @IsUUID() receiptBatchId?: string;
   @IsOptional() @IsUUID() receiptId?: string;
 
@@ -62,6 +65,11 @@ export class BulkResolveInboxDto {
   @ValidateNested({ each: true }) @Type(() => InboxDecisionDto) decisions?: InboxDecisionDto[];
 
   @IsOptional() @IsNumber() @Min(0) @Max(1) minimumConfidence?: number;
+}
+
+export class BulkDismissInboxDto {
+  @IsArray() @ArrayNotEmpty() @ArrayMaxSize(100) @ArrayUnique()
+  @IsUUID(undefined, { each: true }) ids!: string[];
 }
 
 export class TriggerAiInboxCheckDto {

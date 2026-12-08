@@ -8,9 +8,10 @@ import { AppConfig } from '../config/app-config.js';
 import { type InboxItem, type InboxItemType, Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.module.js';
 import { ProductsService } from '../products/products.service.js';
+import { normalizeMatchKey, normalizeName, stripSizeTokens } from '../products/item-mappings.service.js';
 import { ProductVariantsService } from '../products/product-variants.service.js';
 import { ReceiptsService } from '../receipts/receipts.service.js';
-import { BulkResolveInboxDto, InboxQueryDto, ResolveInboxDto } from './inbox.dto.js';
+import { BulkDismissInboxDto, BulkResolveInboxDto, InboxQueryDto, ResolveInboxDto } from './inbox.dto.js';
 
 // ESM must not emit the circular service class into design:paramtypes before it is initialized.
 type Relation<T> = T;
@@ -18,8 +19,20 @@ type Relation<T> = T;
 // Filenames from unreadable uploads are visible in the Inbox only.
 const forAudit = (item: InboxItem) => item.type === 'UNREADABLE_QR' ? { ...item, payload: null } : item;
 
+const PRODUCT_INBOX_TYPES: InboxItemType[] = ['AI_SUGGESTION', 'UNKNOWN_PRODUCT'];
+const ALERT_INBOX_TYPES: InboxItemType[] = [
+  'ACCOUNT_REQUIRED',
+  'FAILED_IMPORT',
+  'UNREADABLE_QR',
+  'POSSIBLE_DUPLICATE',
+  'RECEIPT_TOTAL_MISMATCH',
+  'PRICE_WARNING',
+  'UNKNOWN_CATEGORY',
+];
+
 const receiptContext = {
   id: true,
+  merchantId: true,
   occurredOn: true,
   totalAmount: true,
   duplicateOfReceiptId: true,
@@ -84,9 +97,16 @@ export class InboxService {
         ] }];
       }
 
+      const bucketTypes = q.bucket === 'PRODUCTS'
+        ? PRODUCT_INBOX_TYPES
+        : q.bucket === 'ALERTS'
+          ? ALERT_INBOX_TYPES
+          : undefined;
+      const typeWhere = q.type ?? (bucketTypes ? { in: bucketTypes } : undefined);
+
       const [items, groups, aiSetting] = await Promise.all([
         db.inboxItem.findMany({
-          where: { ...scope, type: q.type },
+          where: { ...scope, type: typeWhere },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           skip: (q.page - 1) * q.pageSize,
           take: q.pageSize,
@@ -97,7 +117,11 @@ export class InboxService {
       const ai = readAiSettings(aiSetting);
       const aiReady = aiConnection(ai, aiCredential(ai, this.config)) !== null;
       const counts = Object.fromEntries(groups.map(({ type, _count }) => [type, _count]));
-      const total = q.type ? counts[q.type] ?? 0 : groups.reduce((sum, group) => sum + group._count, 0);
+      const total = q.type
+        ? counts[q.type] ?? 0
+        : bucketTypes
+          ? bucketTypes.reduce((sum, type) => sum + (counts[type] ?? 0), 0)
+          : groups.reduce((sum, group) => sum + group._count, 0);
       return {
         items: await this.withContext(items, read, db),
         counts,
@@ -313,6 +337,22 @@ export class InboxService {
     return results;
   }
 
+  async bulkDismiss(dto: BulkDismissInboxDto, actorId: string) {
+    const results = [];
+    for (const id of dto.ids) {
+      try {
+        const item = await this.dismiss(id, actorId);
+        results.push({ id, success: true, item });
+      } catch (error) {
+        const response = error instanceof HttpException ? error.getResponse() : null;
+        const code = response && typeof response === 'object' && 'error' in response ? response.error : undefined;
+        const message = error instanceof HttpException ? error.message : 'INTERNAL_ERROR';
+        results.push({ id, success: false, error: typeof code === 'string' && /^[A-Z_]+$/.test(code) ? code : message });
+      }
+    }
+    return results;
+  }
+
   private async decide(id: string, dto: ResolveInboxDto | null, actorId: string, minimumConfidence?: number) {
     // Another decision or receipt retry can lock the same records. Roll back and retry on a deadlock.
     for (let attempt = 0; ; attempt++) {
@@ -510,7 +550,10 @@ export class InboxService {
     const suggestedCategoryIds = [...suggestions.values()].flatMap(({ categoryId }) => categoryId ? [categoryId] : []);
     const [receipts, lines, products, categories] = await Promise.all([
       db.receipt.findMany({ where: { id: { in: entityIds('RECEIPT') } }, select: receiptContext }),
-      db.receiptItem.findMany({ where: { id: { in: entityIds('RECEIPT_ITEM') } }, select: { id: true, rawName: true, receipt: { select: receiptContext } } }),
+      db.receiptItem.findMany({
+        where: { id: { in: entityIds('RECEIPT_ITEM') } },
+        select: { id: true, rawName: true, quantity: true, normalizedUnit: true, totalPrice: true, receipt: { select: receiptContext } },
+      }),
       db.product.findMany({
         where: { id: { in: [...entityIds('PRODUCT'), ...suggestedProductIds] } },
         select: {
@@ -550,15 +593,23 @@ export class InboxService {
         ?? suggestion?.categoryNameSk ?? suggestion?.categoryName ?? null;
       const categoryEn = suggestedCategory?.nameEn ?? suggestedProduct?.category?.nameEn
         ?? suggestion?.categoryNameEn ?? suggestion?.categoryName ?? null;
+      const normalizedGroupKey = line?.rawName
+        ? normalizeMatchKey(stripSizeTokens(line.rawName)) || normalizeName(line.rawName)
+        : null;
       return { ...item,
         ...(receipt?.duplicateOfReceiptId && !details ? { payload: null } : {}),
         ...(warnings.has(item.id) ? { payload: warnings.get(item.id)! } : {}), context: {
         name: line?.rawName ?? product?.name ?? null,
         receiptId: receipt?.id ?? null,
         originalReceiptId: details ? receipt?.duplicateOfReceiptId ?? null : null,
+        merchantId: details?.merchantId ?? null,
         merchantName: details?.merchant?.name ?? null,
         occurredOn: details?.occurredOn?.toISOString().slice(0, 10) ?? null,
         totalAmount: details?.totalAmount?.toFixed(2) ?? null,
+        lineQuantity: line?.quantity ? line.quantity.toFixed() : null,
+        lineUnit: line?.normalizedUnit ?? null,
+        lineTotalPrice: line?.totalPrice ? line.totalPrice.toFixed(2) : null,
+        normalizedGroupKey,
         suggestedProductName: suggestion?.productId ? suggestedProduct?.name ?? null : suggestion?.productName ?? null,
         suggestedVariantName: suggestedProduct?.variants.find(({ id }) => id === suggestion?.productVariantId)?.name ?? suggestion?.variant?.name ?? null,
         suggestedCategoryNameSk: categorySk,

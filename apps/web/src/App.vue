@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {
   ArrowRightLeft, CalendarDays, ChartColumn, CloudOff, Ellipsis, Inbox, Layers, LayoutDashboard,
-  RefreshCw, Search, Settings, ShieldCheck, ShoppingCart, Tags,
+  RefreshCw, Search, Settings, ShieldCheck, ShoppingCart, Sparkles, Tags,
 } from '@lucide/vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -51,6 +51,7 @@ const navigation = [
   { name: 'transactions', label: 'nav.transactions', icon: ArrowRightLeft },
   { name: 'budgets', label: 'nav.budgets', icon: Layers },
   { name: 'reports', label: 'nav.reports', icon: ChartColumn },
+  { name: 'mapping', label: 'nav.mapping', icon: Sparkles },
   { name: 'shopping', label: 'nav.shopping', icon: ShoppingCart },
   { name: 'events', label: 'nav.events', icon: CalendarDays },
   { name: 'tags', label: 'nav.tags', icon: Tags },
