@@ -29,21 +29,21 @@ describe('AI provider connection', () => {
     const endpoint = 'https://example.openai.azure.com';
     expect(connectionFor({ aiProvider: 'AZURE_OPENAI', aiModel: 'deployment', aiEndpoint: endpoint })).toEqual({
       provider: 'AZURE_OPENAI', model: 'deployment', models: ['deployment'], url: `${endpoint}/openai/v1/chat/completions`,
-      headers: { 'api-key': 'azure-test-key' },
+      headers: { 'api-key': 'azure-test-key' }, reasoningMode: 'BALANCED',
     });
     expect(connectionFor({ aiProvider: 'LOCAL', aiModel: 'local', aiEndpoint: 'https://local.test/v1' })).toEqual({
       provider: 'LOCAL', model: 'local', models: ['local'], url: 'https://local.test/v1/chat/completions',
-      headers: { Authorization: 'Bearer local-test-key' },
+      headers: { Authorization: 'Bearer local-test-key' }, reasoningMode: 'BALANCED',
     });
     expect(connectionFor({ aiProvider: 'GEMINI', aiModel: 'gemini-2.5-flash, gemini-2.5-flash-lite' })).toEqual({
       provider: 'GEMINI', model: 'gemini-2.5-flash', models: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-      headers: { Authorization: 'Bearer gemini-test-key' },
+      headers: { Authorization: 'Bearer gemini-test-key' }, reasoningMode: 'BALANCED',
     });
     expect(connectionFor({ aiProvider: 'GROQ', aiModel: 'llama-3.3-70b-versatile, llama-3.1-8b-instant' })).toEqual({
       provider: 'GROQ', model: 'llama-3.3-70b-versatile', models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
       url: 'https://api.groq.com/openai/v1/chat/completions',
-      headers: { Authorization: 'Bearer groq-test-key' },
+      headers: { Authorization: 'Bearer groq-test-key' }, reasoningMode: 'BALANCED',
     });
     expect(aiConnection({ aiProvider: 'GEMINI', aiModel: 'gemini-2.5-flash' }, {})).toBeNull();
     expect(aiConnection({ aiProvider: 'GROQ', aiModel: 'llama-3.3-70b-versatile' }, {})).toBeNull();
@@ -226,7 +226,7 @@ describe('AI provider response', () => {
             {
               index: 2,
               classification: {
-                productName: 'Bad', categoryName: null, defaultUnit: null, variant: null, confidence: 0.5, unexpected: true,
+                productName: 'Bad', categoryName: null, defaultUnit: null, variant: null, confidence: 0.5, productId: '00000000-0000-7000-8000-000000000001',
               },
             },
           ]),
@@ -346,7 +346,7 @@ describe('AI provider response', () => {
                 defaultUnit: null,
                 variant: null,
                 confidence: 0.7,
-                unexpected: true,
+                categoryId: '00000000-0000-7000-8000-000000000002',
               },
             },
           ]),
@@ -470,8 +470,8 @@ describe('AI provider response', () => {
 
     const first = await classifyProductsBatch(geminiFallback, items, new AbortController().signal, categories);
     expect(calledModels).toEqual(['gemini-2.5-flash', 'gemini-2.5-flash-lite']);
-    expect(bodies[0]!.reasoning_effort).toBe('none');
-    expect(bodies[1]!.reasoning_effort).toBe('none');
+    expect(bodies[0]!.reasoning_effort).toBe('low');
+    expect(bodies[1]!.reasoning_effort).toBe('low');
     expect(bodies[0]!.messages[0]!.content).toContain('Doprava / Transport');
     expect(bodies[0]!.messages[0]!.content).toContain('Potraviny > Ovocie / Fruit');
     expect(JSON.parse(bodies[0]!.messages[1]!.content)).toEqual({
@@ -510,18 +510,22 @@ describe('AI provider response', () => {
     }));
 
     const groqLlama = connectionFor({ aiProvider: 'GROQ', aiModel: 'llama-3.3-70b-versatile' })!;
-    const groqQwen = connectionFor({ aiProvider: 'GROQ', aiModel: 'qwen/qwen3-32b' })!;
+    const groqQwenFast = connectionFor({ aiProvider: 'GROQ', aiModel: 'qwen/qwen3-32b', aiReasoningMode: 'FAST' })!;
+    const groqQwenBalanced = connectionFor({ aiProvider: 'GROQ', aiModel: 'qwen/qwen3-32b' })!;
     const groqGptOss = connectionFor({ aiProvider: 'GROQ', aiModel: 'openai/gpt-oss-120b' })!;
 
     await classifyProduct(groqLlama, input, new AbortController().signal);
-    await classifyProduct(groqQwen, input, new AbortController().signal);
+    await classifyProduct(groqQwenFast, input, new AbortController().signal);
+    await classifyProduct(groqQwenBalanced, input, new AbortController().signal);
     await classifyProduct(groqGptOss, input, new AbortController().signal);
 
     expect(bodies[0]).toMatchObject({ model: 'llama-3.3-70b-versatile', max_completion_tokens: 1024 });
     expect(bodies[0]!.reasoning_effort).toBeUndefined();
     expect(bodies[0]!.max_tokens).toBeUndefined();
     expect(bodies[1]).toMatchObject({ model: 'qwen/qwen3-32b', reasoning_effort: 'none' });
-    expect(bodies[2]).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low' });
+    expect(bodies[2]).toMatchObject({ model: 'qwen/qwen3-32b' });
+    expect(bodies[2]!.reasoning_effort).toBeUndefined();
+    expect(bodies[3]).toMatchObject({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low' });
   });
 
   it('passes existing product names + general-product rules and unwraps wrapped batch/thinking responses', async () => {
@@ -667,4 +671,106 @@ describe('AI provider response', () => {
     expect(out[0]?.productName).toBe('Kečup');
     expect(out[1]?.productName).toBe('Mlieko');
   });
+
+  it('strips harmless extra fields (brand/reasoning) while rejecting forbidden DB ID keys', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+      choices: [{
+        message: {
+          content: JSON.stringify([
+            {
+              index: 0,
+              classification: {
+                productName: 'Syr',
+                categoryName: 'Syry',
+                categoryNameSk: null,
+                categoryNameEn: null,
+                parentCategoryName: null,
+                defaultUnit: 'PIECE',
+                variant: { name: 'Kráľovský syr', sizeAmount: '1', sizeUnit: 'PIECE', brand: 'Rajo' },
+                confidence: 0.94,
+                brand: 'Rajo',
+                reasoning: 'Royal cheese',
+              },
+            },
+            {
+              index: 1,
+              classification: {
+                productName: 'Rejected',
+                categoryName: null,
+                defaultUnit: null,
+                variant: null,
+                confidence: 0.8,
+                id: '00000000-0000-7000-8000-000000000099',
+              },
+            },
+          ]),
+        },
+      }],
+    })));
+
+    const out = await classifyProductsBatch(
+      connection,
+      [
+        { rawName: 'Kralovsky syr', merchantName: 'Tesco' },
+        { rawName: 'Blocked', merchantName: 'Tesco' },
+      ],
+      new AbortController().signal,
+    );
+
+    expect(out[0]).toEqual({
+      productName: 'Syr',
+      categoryName: 'Syry',
+      categoryNameSk: null,
+      categoryNameEn: null,
+      parentCategoryName: null,
+      defaultUnit: 'PIECE',
+      variant: { name: 'Kráľovský syr', sizeAmount: '1', sizeUnit: 'PIECE' },
+      confidence: 0.94,
+    });
+    expect(out[1]).toBeNull();
+  });
+
+  it('sends household examples, catalogueLanguage, weighed/parsedSize context, and BALANCED vs FAST Gemini reasoning effort', async () => {
+    const calls: Array<{ body: { messages: { role: string; content: string }[]; reasoning_effort?: string } }> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push({ body: JSON.parse(init.body as string) });
+      return Response.json({ choices: [{ message: { content: '[]' } }] });
+    }));
+
+    const balancedGemini = connectionFor({
+      aiProvider: 'GEMINI',
+      aiModel: 'gemini-2.5-flash',
+      aiReasoningMode: 'BALANCED',
+    })!;
+    const fastGemini = connectionFor({
+      aiProvider: 'GEMINI',
+      aiModel: 'gemini-2.5-flash',
+      aiReasoningMode: 'FAST',
+    })!;
+
+    const batchItems = [
+      { rawName: 'BANANY', merchantName: 'Lidl', weighed: true },
+      { rawName: 'HELLO JAHODA 100 G', merchantName: 'Tesco', parsedSize: { amount: '0.1', unit: 'KG' as const } },
+    ];
+    const entries = [{ name: 'Banán', categoryName: 'Ovocie', variants: ['Žltý'] }];
+    const examples = [{ rawName: 'KECUP JEMNY', merchantName: 'Tesco', productName: 'Kečup', categoryName: 'Potraviny', variantName: 'Jemný' }];
+
+    await classifyProductsBatch(balancedGemini, batchItems, new AbortController().signal, [], entries, {
+      catalogueLanguage: 'EN',
+      examples,
+    });
+    await classifyProductsBatch(fastGemini, batchItems, new AbortController().signal, [], entries, {
+      catalogueLanguage: 'AUTO',
+      examples,
+    });
+
+    expect(calls[0]!.body.reasoning_effort).toBe('low');
+    expect(calls[1]!.body.reasoning_effort).toBe('none');
+    expect(calls[0]!.body.messages[0]!.content).toContain('Write canonical productName in English');
+    expect(calls[0]!.body.messages[0]!.content).toContain('Banán (Ovocie; variants: Žltý)');
+    expect(calls[0]!.body.messages[0]!.content).toContain('"KECUP JEMNY" @ Tesco -> product "Kečup", category "Potraviny", variant "Jemný"');
+    expect(calls[0]!.body.messages[1]!.content).toContain('"weighed":true');
+    expect(calls[0]!.body.messages[1]!.content).toContain('"parsedSize":{"amount":"0.1","unit":"KG"}');
+  });
 });
+

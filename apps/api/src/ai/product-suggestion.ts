@@ -65,10 +65,20 @@ function normalizeDefaultUnit(value: unknown): unknown {
   return lookupUnit(trimmed)?.unit ?? null;
 }
 
+const FORBIDDEN_AI_KEYS = new Set(['id', 'productId', 'categoryId', 'productVariantId']);
+
+function hasForbiddenAiKey(record: Record<string, unknown>): boolean {
+  for (const key of FORBIDDEN_AI_KEYS) {
+    if (Object.hasOwn(record, key)) return true;
+  }
+  return false;
+}
+
 function normalizeVariant(value: unknown): unknown {
   if (value == null) return value;
   if (typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
+  if (hasForbiddenAiKey(record)) return null;
   const rawName = typeof record.name === 'string' ? record.name.trim() : '';
   if (!rawName || rawName.length > 100 || rawName.includes('\0')) return null;
 
@@ -125,23 +135,33 @@ function normalizeVariant(value: unknown): unknown {
   return { name: rawName, sizeAmount: scaled.toFixed(), sizeUnit: rule.unit };
 }
 
+function rejectForbiddenAiKeys(value: unknown): unknown {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    if (hasForbiddenAiKey(value as Record<string, unknown>)) return null;
+  }
+  return value;
+}
+
 // The provider supplies names, never database identifiers.
-export const classificationSchema = z.strictObject({
-  productName,
-  categoryName: categoryName.nullish(),
-  categoryNameSk: categoryName.nullish(),
-  categoryNameEn: categoryName.nullish(),
-  parentCategoryName: categoryName.nullish(),
-  defaultUnit: z.preprocess(normalizeDefaultUnit, unit.nullish()),
-  variant: z.preprocess(
-    normalizeVariant,
-    z.strictObject({
-      ...variant,
-      sizeAmount: variant.sizeAmount.refine((value) => /[1-9]/.test(value)),
-    }).nullish(),
-  ),
-  confidence,
-});
+export const classificationSchema = z.preprocess(
+  rejectForbiddenAiKeys,
+  z.object({
+    productName,
+    categoryName: categoryName.nullish(),
+    categoryNameSk: categoryName.nullish(),
+    categoryNameEn: categoryName.nullish(),
+    parentCategoryName: categoryName.nullish(),
+    defaultUnit: z.preprocess(normalizeDefaultUnit, unit.nullish()),
+    variant: z.preprocess(
+      normalizeVariant,
+      z.object({
+        ...variant,
+        sizeAmount: variant.sizeAmount.refine((value) => /[1-9]/.test(value)),
+      }).nullish(),
+    ),
+    confidence,
+  }),
+);
 export type ProductClassification = z.infer<typeof classificationSchema>;
 
 export const suggestionSchema = z.object({

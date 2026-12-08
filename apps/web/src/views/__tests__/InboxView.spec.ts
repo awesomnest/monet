@@ -190,4 +190,59 @@ describe('InboxView realtime AI check', () => {
     expect(apiMock).toHaveBeenCalledWith('POST', '/inbox/ai-check', { includeOpenSuggestions: true })
     wrapper.unmount()
   })
+
+  it('displays inline suggested product, variant, category, and confidence and approves in 1 click', async () => {
+    const suggestedItem = {
+      id: 'item-ai-1',
+      type: 'AI_SUGGESTION',
+      status: 'OPEN',
+      entityType: 'RECEIPT_ITEM',
+      entityId: 'line-1',
+      payload: { productName: 'Kečup', variant: { name: 'Kečup jemný', sizeAmount: '1', sizeUnit: 'PIECE' }, confidence: 0.93 },
+      context: {
+        name: 'Kečup jemný bez E',
+        receiptId: 'rec-1',
+        originalReceiptId: null,
+        merchantName: 'Lidl',
+        occurredOn: '2026-12-01',
+        totalAmount: '1.99',
+        suggestedProductName: 'Kečup',
+        suggestedVariantName: 'Kečup jemný',
+        suggestedCategoryNameSk: 'Potraviny',
+        suggestedCategoryNameEn: 'Groceries',
+        suggestedConfidence: 0.93,
+      },
+      createdAt: '2026-12-01T10:00:00.000Z',
+    }
+    apiMock.mockResolvedValueOnce({
+      items: [suggestedItem],
+      counts: { AI_SUGGESTION: 1 },
+      total: 1,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+      aiReady: true,
+    })
+
+    const wrapper = mount(InboxView, {
+      global: {
+        plugins: [i18n],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Kečup · Kečup jemný · Groceries · 93%')
+
+    apiMock.mockResolvedValueOnce({ ...suggestedItem, status: 'RESOLVED' })
+    apiMock.mockResolvedValueOnce(inboxPage({ unknown: 0, suggested: 0 }))
+    const approveBtn = wrapper.findAll('button').find((button) => button.text().trim() === 'Approve')!
+    expect(approveBtn).toBeDefined()
+    await approveBtn.trigger('click')
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenCalledWith('POST', '/inbox/item-ai-1/resolve', {})
+    wrapper.unmount()
+  })
 })
+

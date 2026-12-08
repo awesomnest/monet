@@ -158,3 +158,53 @@ it('supports selecting and saving Groq without requiring an endpoint', async () 
     wrapper.unmount()
   }
 })
+
+it('sends non-default reasoning mode and catalogue language when changed', async () => {
+  api
+    .mockResolvedValueOnce({ aiProvider: 'OFF', updatedAt: null })
+    .mockResolvedValueOnce({
+      aiProvider: 'OPENAI',
+      aiModel: 'gpt-4.1-mini',
+      aiBatchSize: 100,
+      aiRetryIntervalMinutes: 60,
+      aiReasoningMode: 'FAST',
+      aiCatalogueLanguage: 'EN',
+      aiApiKeySource: 'saved',
+      aiReady: true,
+      updatedAt: 'rev-modes',
+    })
+
+  const wrapper = mount(AiSettings, {
+    global: { plugins: [createI18n({ legacy: false, locale: 'en', messages: { en } })] },
+  })
+
+  try {
+    await flushPromises()
+    const selects = wrapper.findAll('select')
+    await selects[0]!.setValue('OPENAI')
+    await flushPromises()
+
+    const updatedSelects = wrapper.findAll('select')
+    await updatedSelects[1]!.setValue('FAST')
+    await updatedSelects[2]!.setValue('EN')
+    await wrapper.get<HTMLInputElement>('input[maxlength="500"]').setValue('gpt-4.1-mini')
+    await wrapper.get<HTMLInputElement>('input[type="password"]').setValue('sk-test')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(api).toHaveBeenLastCalledWith('PUT', '/settings', {
+      aiProvider: 'OPENAI',
+      aiModel: 'gpt-4.1-mini',
+      aiEndpoint: null,
+      aiBatchSize: 100,
+      aiRetryIntervalMinutes: 60,
+      aiReasoningMode: 'FAST',
+      aiCatalogueLanguage: 'EN',
+      aiApiKey: 'sk-test',
+      updatedAt: null,
+    })
+  } finally {
+    wrapper.unmount()
+  }
+})
+

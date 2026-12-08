@@ -507,13 +507,26 @@ export class InboxService {
     }));
     const suggestedProductIds = [...suggestions.values()].flatMap(({ productId }) => productId ? [productId] : []);
     const suggestedVariantIds = [...suggestions.values()].flatMap(({ productVariantId }) => productVariantId ? [productVariantId] : []);
-    const [receipts, lines, products] = await Promise.all([
+    const suggestedCategoryIds = [...suggestions.values()].flatMap(({ categoryId }) => categoryId ? [categoryId] : []);
+    const [receipts, lines, products, categories] = await Promise.all([
       db.receipt.findMany({ where: { id: { in: entityIds('RECEIPT') } }, select: receiptContext }),
       db.receiptItem.findMany({ where: { id: { in: entityIds('RECEIPT_ITEM') } }, select: { id: true, rawName: true, receipt: { select: receiptContext } } }),
       db.product.findMany({
         where: { id: { in: [...entityIds('PRODUCT'), ...suggestedProductIds] } },
-        select: { id: true, name: true, variants: { where: { id: { in: suggestedVariantIds } }, select: { id: true, name: true } } },
+        select: {
+          id: true,
+          name: true,
+          categoryId: true,
+          category: { select: { nameSk: true, nameEn: true } },
+          variants: { where: { id: { in: suggestedVariantIds } }, select: { id: true, name: true } },
+        },
       }),
+      suggestedCategoryIds.length
+        ? db.category.findMany({
+            where: { id: { in: suggestedCategoryIds } },
+            select: { id: true, nameSk: true, nameEn: true },
+          })
+        : Promise.resolve([]),
     ]);
     const byId = <T extends { id: string }>(rows: T[]) => new Map(rows.map((row) => [row.id, row]));
     const receiptById = byId(receipts);
@@ -523,6 +536,7 @@ export class InboxService {
       : new Map<string, (typeof receipts)[number]>();
     const lineById = byId(lines);
     const productById = byId(products);
+    const categoryById = byId(categories);
     const warnings = await this.priceWarningsForViewer(items, read, db);
     return items.map((item) => {
       const line = item.entityType === 'RECEIPT_ITEM' ? lineById.get(item.entityId) : undefined;
@@ -531,6 +545,11 @@ export class InboxService {
       const product = item.entityType === 'PRODUCT' ? productById.get(item.entityId) : undefined;
       const suggestion = suggestions.get(item.id);
       const suggestedProduct = suggestion?.productId ? productById.get(suggestion.productId) : undefined;
+      const suggestedCategory = suggestion?.categoryId ? categoryById.get(suggestion.categoryId) : undefined;
+      const categorySk = suggestedCategory?.nameSk ?? suggestedProduct?.category?.nameSk
+        ?? suggestion?.categoryNameSk ?? suggestion?.categoryName ?? null;
+      const categoryEn = suggestedCategory?.nameEn ?? suggestedProduct?.category?.nameEn
+        ?? suggestion?.categoryNameEn ?? suggestion?.categoryName ?? null;
       return { ...item,
         ...(receipt?.duplicateOfReceiptId && !details ? { payload: null } : {}),
         ...(warnings.has(item.id) ? { payload: warnings.get(item.id)! } : {}), context: {
@@ -542,6 +561,9 @@ export class InboxService {
         totalAmount: details?.totalAmount?.toFixed(2) ?? null,
         suggestedProductName: suggestion?.productId ? suggestedProduct?.name ?? null : suggestion?.productName ?? null,
         suggestedVariantName: suggestedProduct?.variants.find(({ id }) => id === suggestion?.productVariantId)?.name ?? suggestion?.variant?.name ?? null,
+        suggestedCategoryNameSk: categorySk,
+        suggestedCategoryNameEn: categoryEn,
+        suggestedConfidence: suggestion?.confidence ?? null,
       } };
     });
   }

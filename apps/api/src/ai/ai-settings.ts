@@ -13,9 +13,17 @@ export const AI_BATCH_SIZE_DEFAULT = 100;
 export const AI_RETRY_INTERVAL_MIN_MINUTES = 5;
 export const AI_RETRY_INTERVAL_MAX_MINUTES = 1440;
 export const AI_RETRY_INTERVAL_DEFAULT_MINUTES = 60;
+export const AI_REASONING_MODES = ['BALANCED', 'FAST'] as const;
+export type AiReasoningMode = (typeof AI_REASONING_MODES)[number];
+export const AI_REASONING_MODE_DEFAULT: AiReasoningMode = 'BALANCED';
+export const AI_CATALOGUE_LANGUAGES = ['SK', 'EN', 'AUTO'] as const;
+export type AiCatalogueLanguage = (typeof AI_CATALOGUE_LANGUAGES)[number];
+export const AI_CATALOGUE_LANGUAGE_DEFAULT: AiCatalogueLanguage = 'SK';
 
 const providerSchema = z.enum(AI_PROVIDERS);
 export type AiProvider = z.infer<typeof providerSchema>;
+const reasoningModeSchema = z.enum(AI_REASONING_MODES);
+const catalogueLanguageSchema = z.enum(AI_CATALOGUE_LANGUAGES);
 
 export function isValidAiRetryInterval(value: number): boolean {
   return Number.isInteger(value)
@@ -50,6 +58,8 @@ const settingsSchema = z.strictObject({
   aiEndpoint: z.string().max(2048).optional(),
   aiBatchSize: z.number().int().min(AI_BATCH_SIZE_MIN).max(AI_BATCH_SIZE_MAX).optional(),
   aiRetryIntervalMinutes: z.number().int().refine(isValidAiRetryInterval).optional(),
+  aiReasoningMode: reasoningModeSchema.optional(),
+  aiCatalogueLanguage: catalogueLanguageSchema.optional(),
   encryptedAiApiKey: z.string().optional(),
 });
 export type AiSettings = z.infer<typeof settingsSchema>;
@@ -80,6 +90,14 @@ export function aiRetryIntervalMinutes(settings: Pick<AiSettings, 'aiRetryInterv
   return settings.aiRetryIntervalMinutes ?? AI_RETRY_INTERVAL_DEFAULT_MINUTES;
 }
 
+export function aiReasoningMode(settings: Pick<AiSettings, 'aiReasoningMode'>): AiReasoningMode {
+  return settings.aiReasoningMode ?? AI_REASONING_MODE_DEFAULT;
+}
+
+export function aiCatalogueLanguage(settings: Pick<AiSettings, 'aiCatalogueLanguage'>): AiCatalogueLanguage {
+  return settings.aiCatalogueLanguage ?? AI_CATALOGUE_LANGUAGE_DEFAULT;
+}
+
 export function readAiSettings(row: Setting | null): AiSettings & { updatedAt: string | null } {
   const stored = settingsSchema.safeParse(row?.value).data;
   const aiProvider = stored?.aiProvider ?? providerSchema.safeParse(row?.value).data ?? 'OFF';
@@ -92,6 +110,12 @@ export function readAiSettings(row: Setting | null): AiSettings & { updatedAt: s
     ...(aiProvider !== 'OFF' && stored?.aiBatchSize !== undefined ? { aiBatchSize: stored.aiBatchSize } : {}),
     ...(aiProvider !== 'OFF' && stored?.aiRetryIntervalMinutes !== undefined
       ? { aiRetryIntervalMinutes: stored.aiRetryIntervalMinutes }
+      : {}),
+    ...(aiProvider !== 'OFF' && stored?.aiReasoningMode !== undefined
+      ? { aiReasoningMode: stored.aiReasoningMode }
+      : {}),
+    ...(aiProvider !== 'OFF' && stored?.aiCatalogueLanguage !== undefined
+      ? { aiCatalogueLanguage: stored.aiCatalogueLanguage }
       : {}),
     ...(aiProvider !== 'OFF' && stored?.encryptedAiApiKey ? { encryptedAiApiKey: stored.encryptedAiApiKey } : {}),
     updatedAt: row?.updatedAt.toISOString() ?? null,
@@ -108,6 +132,7 @@ export interface AiConnection {
   model: string;
   models: string[];
   provider: Exclude<AiProvider, 'OFF'>;
+  reasoningMode?: AiReasoningMode;
   headers: Record<string, string>;
 }
 
@@ -154,22 +179,23 @@ export function aiConnection(settings: AiSettings, { source, key }: AiCredential
   const models = parseAiModels(settings.aiModel);
   if (!models.length || models.length > AI_MAX_MODELS || provider === 'OFF' || source === 'unreadable') return null;
   const model = models[0]!;
+  const reasoningMode = aiReasoningMode(settings);
   if (provider === 'OPENAI') {
-    return key ? { url: 'https://api.openai.com/v1/chat/completions', model, models, provider, headers: { Authorization: `Bearer ${key}` } } : null;
+    return key ? { url: 'https://api.openai.com/v1/chat/completions', model, models, provider, reasoningMode, headers: { Authorization: `Bearer ${key}` } } : null;
   }
   if (provider === 'GEMINI') {
     return key
-      ? { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model, models, provider, headers: { Authorization: `Bearer ${key}` } }
+      ? { url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model, models, provider, reasoningMode, headers: { Authorization: `Bearer ${key}` } }
       : null;
   }
   if (provider === 'GROQ') {
     return key
-      ? { url: 'https://api.groq.com/openai/v1/chat/completions', model, models, provider, headers: { Authorization: `Bearer ${key}` } }
+      ? { url: 'https://api.groq.com/openai/v1/chat/completions', model, models, provider, reasoningMode, headers: { Authorization: `Bearer ${key}` } }
       : null;
   }
   if (!endpoint) return null;
   if (provider === 'AZURE_OPENAI') {
-    return key ? { url: `${endpoint}/openai/v1/chat/completions`, model, models, provider, headers: { 'api-key': key } } : null;
+    return key ? { url: `${endpoint}/openai/v1/chat/completions`, model, models, provider, reasoningMode, headers: { 'api-key': key } } : null;
   }
-  return { url: `${endpoint}/chat/completions`, model, models, provider, headers: key ? { Authorization: `Bearer ${key}` } : {} };
+  return { url: `${endpoint}/chat/completions`, model, models, provider, reasoningMode, headers: key ? { Authorization: `Bearer ${key}` } : {} };
 }

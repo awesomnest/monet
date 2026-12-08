@@ -187,6 +187,24 @@ function failureDetails(item: InboxItem): string | null {
   return typeof reason === 'string' && te(key) ? t(key) : null
 }
 
+function suggestionSummary(item: InboxItem): string | null {
+  if (item.type !== 'AI_SUGGESTION' || !item.context.suggestedProductName) return null
+  const category =
+    locale.value === 'sk'
+      ? (item.context.suggestedCategoryNameSk ?? item.context.suggestedCategoryNameEn)
+      : (item.context.suggestedCategoryNameEn ?? item.context.suggestedCategoryNameSk)
+  const variant =
+    item.context.suggestedVariantName &&
+    item.context.suggestedVariantName !== item.context.suggestedProductName
+      ? item.context.suggestedVariantName
+      : null
+  const confidence =
+    typeof item.context.suggestedConfidence === 'number'
+      ? `${Math.round(item.context.suggestedConfidence * 100)}%`
+      : null
+  return [item.context.suggestedProductName, variant, category, confidence].filter(Boolean).join(' · ')
+}
+
 function open(item: InboxItem): void {
   actionError.value = ''
   actionStatus.value = ''
@@ -204,6 +222,23 @@ function prepare(decision: InboxDecision): void {
   prepared.value = { ...prepared.value, [id]: decision }
   setSelected(id, true)
   active.value = null
+}
+
+async function quickApprove(item: InboxItem): Promise<void> {
+  if (busy.value) return
+  busy.value = true
+  actionError.value = ''
+  bulk.value = null
+  try {
+    await api('POST', `/inbox/${item.id}/resolve`, {})
+    inboxChanged()
+    actionStatus.value = t('inbox.resolved')
+    await load(data.value?.page)
+  } catch (error) {
+    actionError.value = errorText(error, t)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function decide(decision?: InboxDecision): Promise<void> {
@@ -409,6 +444,7 @@ onBeforeUnmount(() => {
               {{ [item.context.name ? item.context.merchantName : null, item.context.occurredOn,
                 item.context.totalAmount ? formatMoney(item.context.totalAmount, 'EUR', locale) : null].filter(Boolean).join(' · ') }}
             </p>
+            <p v-if="suggestionSummary(item)" class="monet-muted">{{ suggestionSummary(item) }}</p>
             <p v-if="priceDetails(item) || failureDetails(item)">{{ priceDetails(item) ?? failureDetails(item) }}</p>
             <p v-if="prepared[item.id]" class="monet-notice--success">{{ t('inbox.prepared') }}</p>
           </div>
@@ -417,6 +453,15 @@ onBeforeUnmount(() => {
               :to="{ name: 'receipt', params: { id: item.context.originalReceiptId ?? item.context.receiptId } }">
               {{ t(item.context.originalReceiptId ? 'receipts.detail.openOriginal' : 'inbox.viewReceipt') }}
             </RouterLink>
+            <button
+              v-if="item.type === 'AI_SUGGESTION' && item.context.suggestedProductName"
+              type="button"
+              class="monet-button monet-button--primary"
+              :disabled="busy || loading"
+              @click="quickApprove(item)"
+            >
+              {{ t('inbox.approve') }}
+            </button>
             <button type="button" class="monet-button" :disabled="busy || loading" @click="open(item)">{{ t('inbox.review') }}</button>
           </div>
         </li>
