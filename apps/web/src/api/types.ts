@@ -323,12 +323,20 @@ export interface SystemSettings {
 export const AI_PROVIDERS = ['OFF', 'OPENAI', 'AZURE_OPENAI', 'GEMINI', 'GROQ', 'LOCAL'] as const
 export type AiProvider = (typeof AI_PROVIDERS)[number]
 
+export const AI_REASONING_MODES = ['BALANCED', 'FAST'] as const
+export type AiReasoningMode = (typeof AI_REASONING_MODES)[number]
+
+export const AI_CATALOGUE_LANGUAGES = ['SK', 'EN', 'AUTO'] as const
+export type AiCatalogueLanguage = (typeof AI_CATALOGUE_LANGUAGES)[number]
+
 export interface AiSettings {
   aiProvider: AiProvider
   aiModel?: string
   aiEndpoint?: string
   aiBatchSize?: number
   aiRetryIntervalMinutes?: number
+  aiReasoningMode?: AiReasoningMode
+  aiCatalogueLanguage?: AiCatalogueLanguage
   aiApiKeySource?: 'saved' | 'environment' | 'unreadable'
   aiReady?: boolean
   updatedAt: string | null
@@ -609,6 +617,9 @@ export interface InboxItem {
     totalAmount: string | null
     suggestedProductName: string | null
     suggestedVariantName: string | null
+    suggestedCategoryNameSk: string | null
+    suggestedCategoryNameEn: string | null
+    suggestedConfidence: number | null
   }
 }
 

@@ -2,11 +2,15 @@ import { IsDateString, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLengt
 import {
   AI_BATCH_SIZE_MAX,
   AI_BATCH_SIZE_MIN,
+  AI_CATALOGUE_LANGUAGES,
   AI_MODEL_MAX_LENGTH,
   AI_PROVIDERS,
+  AI_REASONING_MODES,
   AI_RETRY_INTERVAL_MAX_MINUTES,
   AI_RETRY_INTERVAL_MIN_MINUTES,
+  type AiCatalogueLanguage,
   type AiProvider,
+  type AiReasoningMode,
 } from '../ai/ai-settings.js';
 import { PRICE_WARNING_MAX_HISTORY, PRICE_WARNING_MAX_THRESHOLD, PRICE_WARNING_MIN_HISTORY } from './price-warning-settings.js';
 
@@ -24,6 +28,8 @@ export class UpdateSettingsDto {
   @ValidateIf((_dto, value) => value != null && value !== 0)
   @Min(AI_RETRY_INTERVAL_MIN_MINUTES)
   aiRetryIntervalMinutes?: number | null;
+  @IsOptional() @IsIn(AI_REASONING_MODES) aiReasoningMode?: AiReasoningMode | null;
+  @IsOptional() @IsIn(AI_CATALOGUE_LANGUAGES) aiCatalogueLanguage?: AiCatalogueLanguage | null;
 
   /** The revision returned by GET /settings, or null before the first change. */
   @ValidateIf((_dto, value) => value !== null)

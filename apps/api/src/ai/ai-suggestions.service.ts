@@ -1,17 +1,31 @@
 import { createHash } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
+import { Decimal } from 'decimal.js';
 import { parseCategorySuggestion } from '../categories/category-names.js';
 import { AppConfig } from '../config/app-config.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { InboxService } from '../inbox/inbox.service.js';
 import { PrismaService } from '../prisma/prisma.module.js';
-import { normalizeComparable, normalizeName } from '../products/item-mappings.service.js';
+import {
+  normalizeComparable,
+  normalizeMatchKey,
+  normalizeName,
+  stripSizeTokens,
+} from '../products/item-mappings.service.js';
 import { ReceiptsService } from '../receipts/receipts.service.js';
 import { sizeFromName } from '../receipts/units.js';
 import { AiCheckRealtimeService, type AiCheckItemSeed } from './ai-check-realtime.service.js';
-import { type AiCategoryPromptEntry, AiProviderError, classifyProductsBatch } from './ai-provider.js';
+import {
+  type AiCategoryPromptEntry,
+  type AiClassificationItemInput,
+  type AiFewShotExample,
+  type AiProductPromptEntry,
+  AiProviderError,
+  classifyProductsBatch,
+} from './ai-provider.js';
 import {
   aiBatchSize,
+  aiCatalogueLanguage,
   aiConnection,
   aiCredential,
   aiRetryIntervalMinutes,
@@ -22,10 +36,12 @@ import {
 import { suggestionSchema, type ProductClassification, type ProductSuggestion } from './product-suggestion.js';
 
 export const AI_BATCH_SIZE = AI_BATCH_SIZE_DEFAULT;
+const LLM_SUB_BATCH_SIZE = 18;
 
 type ClassificationInput = {
   id: string;
   rawName: string;
+  quantity: string;
   merchantId: string | null;
   merchantName: string | null;
   receiptId: string;
@@ -223,9 +239,11 @@ export class AiSuggestionsService {
       else groups.set(key, [item]);
     }
     const grouped = [...groups.values()];
-    const [promptCategories, promptProducts] = await Promise.all([
+    const batchRawNames = grouped.map((group) => group[0]!.rawName);
+    const [promptCategories, promptProductEntries, promptExamples] = await Promise.all([
       this.promptCategories(),
-      this.promptProducts(grouped.map((group) => group[0]!.rawName)),
+      this.promptProductEntries(batchRawNames),
+      this.promptExamples(batchRawNames),
     ]);
 
     for (let offset = 0; offset < grouped.length; offset += active.batchSize) {
@@ -255,48 +273,66 @@ export class AiSuggestionsService {
 
       if (!needsAi.length) continue;
 
-      const uniqueInputs = needsAi.map(({ group }) => ({
-        rawName: group[0]!.rawName,
-        merchantName: group[0]!.merchantName,
-      }));
-      let classifications: (ProductClassification | null)[];
-      try {
-        classifications = await classifyProductsBatch(
-          active.connection,
-          uniqueInputs,
-          signal,
-          promptCategories,
-          promptProducts,
-        );
-        if (signal.aborted) throw new AiProviderError('AI_TIMEOUT');
-      } catch (error) {
-        const remainingGroups = [...needsAi.map(({ group }) => group), ...grouped.slice(offset + active.batchSize)];
-        if (error instanceof AiProviderError && (!retry || !error.retryable || error.rateLimited)) {
-          const retryAfter = error.retryable && active.retryIntervalMinutes > 0
-            ? new Date(Date.now() + active.retryIntervalMinutes * 60_000).toISOString()
-            : null;
-          for (const group of remainingGroups) {
-            for (const item of group) {
-              await this.complete(item.id, revision, item, null, retryAfter);
+      const subBatchSize = Math.max(1, Math.min(LLM_SUB_BATCH_SIZE, active.batchSize));
+      for (let aiOffset = 0; aiOffset < needsAi.length; aiOffset += subBatchSize) {
+        const subSlice = needsAi.slice(aiOffset, aiOffset + subBatchSize);
+        const uniqueInputs: AiClassificationItemInput[] = subSlice.map(({ group }) => {
+          const sample = group[0]!;
+          const size = sizeFromName(sample.rawName);
+          const fractional = !new Decimal(sample.quantity || '1').isInteger();
+          return {
+            rawName: sample.rawName,
+            merchantName: sample.merchantName,
+            ...(fractional && !size ? { weighed: true } : {}),
+            ...(size ? { parsedSize: { amount: size.amount.toFixed(), unit: size.unit } } : {}),
+          };
+        });
+        let classifications: (ProductClassification | null)[];
+        try {
+          classifications = await classifyProductsBatch(
+            active.connection,
+            uniqueInputs,
+            signal,
+            promptCategories,
+            promptProductEntries,
+            {
+              catalogueLanguage: active.catalogueLanguage,
+              examples: promptExamples,
+            },
+          );
+          if (signal.aborted) throw new AiProviderError('AI_TIMEOUT');
+        } catch (error) {
+          const remainingGroups = [
+            ...needsAi.slice(aiOffset).map(({ group }) => group),
+            ...grouped.slice(offset + active.batchSize),
+          ];
+          if (error instanceof AiProviderError && (!retry || !error.retryable || error.rateLimited)) {
+            const retryAfter = error.retryable && active.retryIntervalMinutes > 0
+              ? new Date(Date.now() + active.retryIntervalMinutes * 60_000).toISOString()
+              : null;
+            for (const group of remainingGroups) {
+              for (const item of group) {
+                await this.complete(item.id, revision, item, null, retryAfter);
+              }
             }
           }
+          this.realtime?.markBatchFailed(remainingGroups.flat().map(toSeed), error, retry);
+          throw error;
         }
-        this.realtime?.markBatchFailed(remainingGroups.flat().map(toSeed), error, retry);
-        throw error;
-      }
-      for (const [index, { group }] of needsAi.entries()) {
-        const classification = classifications[index] ?? null;
-        for (const item of group) {
-          const outcome = await this.complete(item.id, revision, item, classification, null);
-          if (!outcome.recorded) {
-            this.realtime?.markSkipped([item.id]);
-          } else if (outcome.suggested) {
-            this.realtime?.markSuggested(toSeed(item), 'AI', {
-              productName: outcome.productName ?? classification?.productName,
-              confidence: outcome.confidence,
-            });
-          } else {
-            this.realtime?.markUnmatched(toSeed(item), 'AI');
+        for (const [index, { group }] of subSlice.entries()) {
+          const classification = classifications[index] ?? null;
+          for (const item of group) {
+            const outcome = await this.complete(item.id, revision, item, classification, null);
+            if (!outcome.recorded) {
+              this.realtime?.markSkipped([item.id]);
+            } else if (outcome.suggested) {
+              this.realtime?.markSuggested(toSeed(item), 'AI', {
+                productName: outcome.productName ?? classification?.productName,
+                confidence: outcome.confidence,
+              });
+            } else {
+              this.realtime?.markUnmatched(toSeed(item), 'AI');
+            }
           }
         }
       }
@@ -330,10 +366,16 @@ export class AiSuggestionsService {
     }));
   }
 
-  private async promptProducts(batchRawNames: string[] = []): Promise<string[]> {
+  private async promptProductEntries(batchRawNames: string[] = []): Promise<AiProductPromptEntry[]> {
     const rows = await this.prisma.product.findMany({
       where: { isActive: true },
-      select: { name: true, updatedAt: true, _count: { select: { receiptItems: true } } },
+      select: {
+        name: true,
+        updatedAt: true,
+        category: { select: { nameSk: true } },
+        variants: { select: { name: true }, orderBy: [{ updatedAt: 'desc' }], take: 4 },
+        _count: { select: { receiptItems: true } },
+      },
       orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }],
       take: 500,
     });
@@ -348,7 +390,11 @@ export class AiSuggestionsService {
         .filter((token) => token.length >= 3);
       const overlap = productTokens.reduce((hits, token) => hits + (queryTokens.has(token) ? 1 : 0), 0);
       return {
-        name: row.name,
+        entry: {
+          name: row.name,
+          ...(row.category?.nameSk ? { categoryName: row.category.nameSk } : {}),
+          ...(row.variants?.length ? { variants: row.variants.map((variant) => variant.name) } : {}),
+        },
         overlap,
         usage: row._count.receiptItems,
         updatedAt: row.updatedAt.getTime(),
@@ -358,9 +404,81 @@ export class AiSuggestionsService {
       (b.overlap - a.overlap)
       || (b.usage - a.usage)
       || (b.updatedAt - a.updatedAt)
-      || a.name.localeCompare(b.name),
+      || a.entry.name.localeCompare(b.entry.name),
     );
-    return ranked.slice(0, 150).map((row) => row.name);
+    return ranked.slice(0, 150).map((row) => row.entry);
+  }
+
+  private async promptProducts(batchRawNames: string[] = []): Promise<string[]> {
+    const entries = await this.promptProductEntries(batchRawNames);
+    return entries.map((entry) => entry.name);
+  }
+
+  private async promptExamples(batchRawNames: string[] = []): Promise<AiFewShotExample[]> {
+    const mappings = await this.prisma.itemMapping.findMany({
+      where: {
+        source: { in: ['MANUAL', 'RULE'] },
+        product: { isActive: true },
+      },
+      select: {
+        normalizedName: true,
+        updatedAt: true,
+        merchant: { select: { name: true } },
+        product: { select: { name: true, category: { select: { nameSk: true } } } },
+        productVariant: { select: { name: true, sizeAmount: true, sizeUnit: true } },
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: 100,
+    });
+    const queryTokens = new Set(
+      batchRawNames
+        .flatMap((raw) => normalizeComparable(raw).split(/[^a-z0-9]+/))
+        .filter((token) => token.length >= 3),
+    );
+    const ranked = mappings.map((mapping) => {
+      const tokens = normalizeComparable(mapping.normalizedName)
+        .split(/[^a-z0-9]+/)
+        .filter((token) => token.length >= 3);
+      const overlap = tokens.reduce((hits, token) => hits + (queryTokens.has(token) ? 1 : 0), 0);
+      return {
+        mapping,
+        overlap,
+        hasVariant: mapping.productVariant ? 1 : 0,
+        updatedAt: mapping.updatedAt.getTime(),
+      };
+    });
+    ranked.sort((a, b) =>
+      (b.overlap - a.overlap)
+      || (b.hasVariant - a.hasVariant)
+      || (b.updatedAt - a.updatedAt),
+    );
+
+    const examples: AiFewShotExample[] = [];
+    const seenRaw = new Set<string>();
+    const seenProducts = new Set<string>();
+    const pass = (dedupeProducts: boolean) => {
+      for (const { mapping } of ranked) {
+        if (examples.length >= 12) return;
+        const rawKey = normalizeComparable(mapping.normalizedName);
+        if (seenRaw.has(rawKey)) continue;
+        const prodKey = normalizeComparable(mapping.product.name);
+        if (dedupeProducts && seenProducts.has(prodKey)) continue;
+        seenRaw.add(rawKey);
+        seenProducts.add(prodKey);
+        examples.push({
+          rawName: mapping.normalizedName,
+          merchantName: mapping.merchant?.name ?? null,
+          productName: mapping.product.name,
+          categoryName: mapping.product.category?.nameSk ?? null,
+          variantName: mapping.productVariant?.name ?? null,
+          sizeAmount: mapping.productVariant?.sizeAmount.toString() ?? null,
+          sizeUnit: mapping.productVariant?.sizeUnit ?? null,
+        });
+      }
+    };
+    pass(true);
+    pass(false);
+    return examples;
   }
 
   private async localSuggestionsForChunk(
@@ -412,13 +530,91 @@ export class AiSuggestionsService {
       }
     }
 
-    const unresolved = chunk.filter((group) => {
+    let unresolved = chunk.filter((group) => {
       const key = `${group[0]!.merchantId ?? ''}\0${normalizeName(group[0]!.rawName)}`;
       return !resolved.has(key);
     });
     if (!unresolved.length) return resolved;
 
-    const normalizedTargets = new Set(unresolved.map((group) => normalizeName(group[0]!.rawName)));
+    const confirmedMappings = await this.prisma.itemMapping.findMany({
+      where: { source: { in: ['MANUAL', 'RULE'] }, product: { isActive: true } },
+      select: {
+        merchantId: true,
+        normalizedName: true,
+        productId: true,
+        productVariantId: true,
+        product: { select: { id: true, name: true, variants: { select: { id: true, sizeAmount: true, sizeUnit: true } } } },
+        productVariant: { select: { id: true, sizeAmount: true, sizeUnit: true } },
+      },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      take: 1000,
+    });
+    const byCompKey = new Map<string, typeof confirmedMappings>();
+    const byBaseKey = new Map<string, typeof confirmedMappings>();
+    for (const mapping of confirmedMappings) {
+      const compKey = normalizeMatchKey(mapping.normalizedName);
+      if (compKey) {
+        const list = byCompKey.get(compKey);
+        if (list) list.push(mapping);
+        else byCompKey.set(compKey, [mapping]);
+      }
+      const baseKey = normalizeMatchKey(stripSizeTokens(mapping.normalizedName));
+      if (baseKey) {
+        const list = byBaseKey.get(baseKey);
+        if (list) list.push(mapping);
+        else byBaseKey.set(baseKey, [mapping]);
+      }
+    }
+
+    for (const group of unresolved) {
+      const sample = group[0]!;
+      const rawName = sample.rawName;
+      const key = `${sample.merchantId ?? ''}\0${normalizeName(rawName)}`;
+      const compKey = normalizeMatchKey(rawName);
+      const baseKey = normalizeMatchKey(stripSizeTokens(rawName));
+      const size = sizeFromName(rawName);
+
+      let candidates = byCompKey.get(compKey) ?? [];
+      if (!candidates.length && baseKey) {
+        candidates = (byBaseKey.get(baseKey) ?? []).filter((candidate) => {
+          if (!size) return !sizeFromName(candidate.normalizedName);
+          return candidate.productVariant
+            ? candidate.productVariant.sizeUnit === size.unit && candidate.productVariant.sizeAmount.equals(size.amount)
+            : false;
+        });
+      }
+      if (!candidates.length) continue;
+
+      const merchantScoped = sample.merchantId
+        ? candidates.filter((candidate) => candidate.merchantId === sample.merchantId || candidate.merchantId === null)
+        : candidates;
+      const pool = merchantScoped.length ? merchantScoped : candidates;
+      const uniqueProductIds = new Set(pool.map((candidate) => candidate.productId));
+      if (uniqueProductIds.size !== 1) continue;
+
+      const picked = pool[0]!;
+      let matchedVariantId = picked.productVariantId ?? undefined;
+      if (!matchedVariantId && size) {
+        const sizeMatches = picked.product.variants.filter((v) => v.sizeUnit === size.unit && v.sizeAmount.equals(size.amount));
+        if (sizeMatches.length === 1) matchedVariantId = sizeMatches[0]!.id;
+      }
+      resolved.set(key, {
+        suggestion: {
+          confidence: 1,
+          productId: picked.productId,
+          ...(matchedVariantId ? { productVariantId: matchedVariantId } : {}),
+        },
+        productName: picked.product.name,
+      });
+    }
+
+    unresolved = chunk.filter((group) => {
+      const key = `${group[0]!.merchantId ?? ''}\0${normalizeName(group[0]!.rawName)}`;
+      return !resolved.has(key);
+    });
+    if (!unresolved.length) return resolved;
+
+    const normalizedTargets = new Set(unresolved.map((group) => normalizeComparable(group[0]!.rawName)));
     const products = await this.prisma.product.findMany({
       where: { isActive: true },
       select: {
@@ -429,7 +625,7 @@ export class AiSuggestionsService {
     });
     const productsByNormalized = new Map<string, typeof products>();
     for (const product of products) {
-      const norm = normalizeName(product.name);
+      const norm = normalizeComparable(product.name);
       if (!normalizedTargets.has(norm)) continue;
       const list = productsByNormalized.get(norm);
       if (list) list.push(product);
@@ -438,7 +634,7 @@ export class AiSuggestionsService {
     for (const group of unresolved) {
       const rawName = group[0]!.rawName;
       const key = `${group[0]!.merchantId ?? ''}\0${normalizeName(rawName)}`;
-      const matches = productsByNormalized.get(normalizeName(rawName));
+      const matches = productsByNormalized.get(normalizeComparable(rawName));
       if (matches?.length !== 1) continue;
       const product = matches[0]!;
       const size = sizeFromName(rawName);
@@ -467,14 +663,16 @@ export class AiSuggestionsService {
         revision: settings.updatedAt,
         batchSize: aiBatchSize(settings),
         retryIntervalMinutes: aiRetryIntervalMinutes(settings),
+        catalogueLanguage: aiCatalogueLanguage(settings),
       }
       : null;
   }
 
   private async inputs(ids: string[], revision: string, now: Date, tx: Prisma.TransactionClient) {
     return tx.$queryRaw<ClassificationInput[]>`
-      SELECT item.id, line.raw_name AS "rawName", receipt.merchant_id AS "merchantId",
-        merchant.name AS "merchantName", receipt.id AS "receiptId", receipt.account_id AS "accountId"
+      SELECT item.id, line.raw_name AS "rawName", line.quantity::text AS "quantity",
+        receipt.merchant_id AS "merchantId", merchant.name AS "merchantName",
+        receipt.id AS "receiptId", receipt.account_id AS "accountId"
       ${pendingItems(revision, now)} AND item.id = ANY(${ids}::uuid[])
       ORDER BY receipt.id, item.id
     `;
@@ -554,28 +752,19 @@ export class AiSuggestionsService {
     }: ProductClassification,
     tx: Prisma.TransactionClient,
   ): Promise<{ suggestion: ProductSuggestion; productName: string } | null> {
-    const products = await tx.product.findMany({
-      where: { name: { equals: productName, mode: 'insensitive' }, isActive: true },
-      select: { id: true, name: true },
-      take: 2,
+    const allProducts = await tx.product.findMany({
+      where: { isActive: true },
+      select: { id: true, name: true, categoryId: true },
     });
-    if (products.length > 1) return null;
-    const [product] = products;
-    if (product) {
-      if (!variant) return { suggestion: { confidence, productId: product.id }, productName: product.name };
-      const targetNorm = normalizeComparable(variant.name);
-      const existingVariants = await tx.productVariant.findMany({
-        where: { productId: product.id },
-        select: { id: true, name: true, sizeAmount: true, sizeUnit: true },
-      });
-      const known =
-        existingVariants.find((entry) => entry.name === variant.name)
-        ?? existingVariants.find((entry) => normalizeComparable(entry.name) === targetNorm);
-      if (!known) return { suggestion: { confidence, productId: product.id, variant }, productName: product.name };
-      return known.sizeUnit === variant.sizeUnit && known.sizeAmount.equals(variant.sizeAmount.replace(',', '.'))
-        ? { suggestion: { confidence, productId: product.id, productVariantId: known.id }, productName: product.name }
-        : { suggestion: { confidence, productId: product.id }, productName: product.name };
-    }
+    const targetNorm = normalizeComparable(productName);
+    const targetKey = normalizeMatchKey(productName);
+
+    let product: { id: string; name: string; categoryId: string | null } | undefined;
+    let resolvedVariant = variant;
+
+    const exactMatches = allProducts.filter(
+      (entry) => normalizeComparable(entry.name) === targetNorm || (targetKey && normalizeMatchKey(entry.name) === targetKey),
+    );
 
     const parsedCategory = parseCategorySuggestion({
       name: categoryName,
@@ -583,38 +772,114 @@ export class AiSuggestionsService {
       nameEn: categoryNameEn,
       parentName: parentCategoryName,
     });
-    const candidateNames = parsedCategory?.leafCandidates ?? [];
-    const categories = candidateNames.length
-      ? await tx.category.findMany({
+    let matchedCategoryId: string | undefined;
+    const resolveCategory = async () => {
+      const candidateNames = parsedCategory?.leafCandidates ?? [];
+      const categories = candidateNames.length
+        ? await tx.category.findMany({
+            where: {
+              deletedAt: null,
+              OR: candidateNames.flatMap((candidate) => [
+                { nameSk: { equals: candidate, mode: 'insensitive' as const } },
+                { nameEn: { equals: candidate, mode: 'insensitive' as const } },
+              ]),
+            },
+            select: { id: true, nameSk: true, nameEn: true, parentId: true },
+            take: 5,
+          })
+        : [];
+      let matchedCategory = categories.length === 1 ? categories[0] : undefined;
+      if (!matchedCategory && categories.length > 1 && parsedCategory?.parentSegments.length) {
+        const expectedParent = parsedCategory.parentSegments.at(-1)!;
+        const parentRows = await tx.category.findMany({
           where: {
             deletedAt: null,
-            OR: candidateNames.flatMap((candidate) => [
+            OR: expectedParent.candidates.flatMap((candidate) => [
               { nameSk: { equals: candidate, mode: 'insensitive' as const } },
               { nameEn: { equals: candidate, mode: 'insensitive' as const } },
             ]),
           },
-          select: { id: true, nameSk: true, nameEn: true, parentId: true },
-          take: 5,
-        })
-      : [];
-    let matchedCategory = categories.length === 1 ? categories[0] : undefined;
-    if (!matchedCategory && categories.length > 1 && parsedCategory?.parentSegments.length) {
-      const expectedParent = parsedCategory.parentSegments.at(-1)!;
-      const parentRows = await tx.category.findMany({
-        where: {
-          deletedAt: null,
-          OR: expectedParent.candidates.flatMap((candidate) => [
-            { nameSk: { equals: candidate, mode: 'insensitive' as const } },
-            { nameEn: { equals: candidate, mode: 'insensitive' as const } },
-          ]),
-        },
-        select: { id: true },
-      });
-      const parentIds = new Set(parentRows.map((row) => row.id));
-      const underParent = categories.filter((cat) => cat.parentId && parentIds.has(cat.parentId));
-      if (underParent.length === 1) matchedCategory = underParent[0];
+          select: { id: true },
+        });
+        const parentIds = new Set(parentRows.map((row) => row.id));
+        const underParent = categories.filter((cat) => cat.parentId && parentIds.has(cat.parentId));
+        if (underParent.length === 1) matchedCategory = underParent[0];
+      }
+      matchedCategoryId = matchedCategory?.id;
+    };
+
+    if (exactMatches.length === 1) {
+      product = exactMatches[0];
+    } else {
+      await resolveCategory();
+      if (exactMatches.length > 1) {
+        const ciExact = exactMatches.filter((entry) => entry.name.toLowerCase() === productName.trim().toLowerCase());
+        const byCategory = matchedCategoryId
+          ? exactMatches.filter((entry) => entry.categoryId === matchedCategoryId)
+          : [];
+        if (ciExact.length === 1) product = ciExact[0];
+        else if (byCategory.length === 1) product = byCategory[0];
+        else return null;
+      } else if (targetKey) {
+        const suffixCandidates = allProducts
+          .map((entry) => ({ entry, key: normalizeMatchKey(entry.name) }))
+          .filter(({ entry, key }) =>
+            key.length >= 3
+            && (!matchedCategoryId || !entry.categoryId || entry.categoryId === matchedCategoryId)
+            && (targetKey.startsWith(`${key} `) || targetKey.endsWith(` ${key}`)),
+          )
+          .sort((a, b) => b.key.length - a.key.length);
+        if (
+          suffixCandidates.length > 0
+          && (suffixCandidates.length === 1 || suffixCandidates[0]!.key.length > suffixCandidates[1]!.key.length)
+        ) {
+          const picked = suffixCandidates[0]!;
+          product = picked.entry;
+          const prodWords = new Set(picked.key.split(' '));
+          const extraWords = productName
+            .trim()
+            .split(/\s+/)
+            .filter((word) => !prodWords.has(normalizeMatchKey(word)));
+          const descriptor = extraWords.join(' ').trim();
+          if (descriptor) {
+            const cap = descriptor.charAt(0).toUpperCase() + descriptor.slice(1);
+            if (!resolvedVariant) {
+              resolvedVariant = {
+                name: cap.slice(0, 100),
+                sizeAmount: '1',
+                sizeUnit: defaultUnit ?? 'PIECE',
+              };
+            } else {
+              const existingVariantKey = normalizeMatchKey(resolvedVariant.name);
+              const descriptorKey = normalizeMatchKey(descriptor);
+              if (descriptorKey && !existingVariantKey.includes(descriptorKey)) {
+                resolvedVariant = {
+                  ...resolvedVariant,
+                  name: `${cap} ${resolvedVariant.name}`.slice(0, 100),
+                };
+              }
+            }
+          }
+        }
+      }
     }
-    const matchedCategoryId = matchedCategory?.id;
+
+    if (product) {
+      if (!resolvedVariant) return { suggestion: { confidence, productId: product.id }, productName: product.name };
+      const targetVariantNorm = normalizeComparable(resolvedVariant.name);
+      const existingVariants = await tx.productVariant.findMany({
+        where: { productId: product.id },
+        select: { id: true, name: true, sizeAmount: true, sizeUnit: true },
+      });
+      const known =
+        existingVariants.find((entry) => entry.name === resolvedVariant.name)
+        ?? existingVariants.find((entry) => normalizeComparable(entry.name) === targetVariantNorm);
+      if (!known) return { suggestion: { confidence, productId: product.id, variant: resolvedVariant }, productName: product.name };
+      return known.sizeUnit === resolvedVariant.sizeUnit && known.sizeAmount.equals(resolvedVariant.sizeAmount.replace(',', '.'))
+        ? { suggestion: { confidence, productId: product.id, productVariantId: known.id }, productName: product.name }
+        : { suggestion: { confidence, productId: product.id }, productName: product.name };
+    }
+
     const displayCategoryName = parsedCategory?.displayName ?? categoryName ?? categoryNameSk ?? categoryNameEn ?? undefined;
     const normalizedSk = parsedCategory?.nameSk ?? categoryNameSk ?? undefined;
     const normalizedEn = parsedCategory?.nameEn ?? categoryNameEn ?? undefined;
@@ -631,7 +896,7 @@ export class AiSuggestionsService {
         ...(!matchedCategoryId && normalizedEn ? { categoryNameEn: normalizedEn } : {}),
         ...(!matchedCategoryId && normalizedParent ? { parentCategoryName: normalizedParent } : {}),
         ...(defaultUnit ? { defaultUnit } : {}),
-        ...(variant ? { variant } : {}),
+        ...(resolvedVariant ? { variant: resolvedVariant } : {}),
       },
       productName,
     };

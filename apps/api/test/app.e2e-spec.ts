@@ -430,7 +430,7 @@ describe('MONET API (integration)', () => {
             defaultUnit: 'L',
             variant: { name: '1 L', sizeAmount: '1.000', sizeUnit: 'L' },
             confidence: rawName === names[0] ? 0.98 : 0.7,
-            ...(rawName === names[3] ? { unexpected: 'discard' } : {}),
+            ...(rawName === names[3] ? { productId: '00000000-0000-7000-8000-000000000001' } : {}),
           };
         };
         if ('groups' in payload) {
@@ -732,10 +732,11 @@ describe('MONET API (integration)', () => {
             where: { entityId: { in: initialLineIds }, type: 'AI_SUGGESTION', status: 'OPEN' },
           })).toBe(26);
         }, { timeout: 8_000 });
-        expect(requestedModels).toEqual(['gemini-primary', 'gemini-secondary']);
-        expect(batchSizesSeen).toHaveLength(2);
-        expect(batchSizesSeen[0]).toBeGreaterThanOrEqual(27);
+        expect(requestedModels).toEqual(['gemini-primary', 'gemini-secondary', 'gemini-secondary']);
+        expect(batchSizesSeen).toHaveLength(3);
+        expect(batchSizesSeen[0]).toBe(18);
         expect(batchSizesSeen[1]).toBe(batchSizesSeen[0]);
+        expect(batchSizesSeen[1]! + batchSizesSeen[2]!).toBeGreaterThanOrEqual(27);
 
         // Dismiss the dismissedItem suggestion so it reopens UNKNOWN_PRODUCT and must remain suppressed even after manual check.
         const dismissedLine = initialLines.find((line) => line.rawName === dismissedItemName)!;

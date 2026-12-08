@@ -14,6 +14,8 @@ import {
   aiEndpoint,
   aiRetryIntervalMinutes,
   AI_BATCH_SIZE_DEFAULT,
+  AI_CATALOGUE_LANGUAGE_DEFAULT,
+  AI_REASONING_MODE_DEFAULT,
   AI_RETRY_INTERVAL_DEFAULT_MINUTES,
   AI_SETTINGS_KEY,
   encryptAiApiKey,
@@ -51,7 +53,17 @@ export class SettingsService {
   }
 
   async update(
-    { aiProvider, aiModel, aiEndpoint: endpoint, aiApiKey, aiBatchSize: batchSize, aiRetryIntervalMinutes: retryMinutes, updatedAt }: UpdateSettingsDto,
+    {
+      aiProvider,
+      aiModel,
+      aiEndpoint: endpoint,
+      aiApiKey,
+      aiBatchSize: batchSize,
+      aiRetryIntervalMinutes: retryMinutes,
+      aiReasoningMode: reasoningMode,
+      aiCatalogueLanguage: catalogueLanguage,
+      updatedAt,
+    }: UpdateSettingsDto,
     actorId: string,
   ) {
     if (aiProvider === 'OFF' && aiApiKey != null) throw new BadRequestException();
@@ -84,12 +96,24 @@ export class SettingsService {
         : retryMinutes === null || retryMinutes === AI_RETRY_INTERVAL_DEFAULT_MINUTES
           ? undefined
           : retryMinutes;
+      const resolvedReasoningMode = reasoningMode === undefined
+        ? previous?.aiReasoningMode
+        : reasoningMode === null || reasoningMode === AI_REASONING_MODE_DEFAULT
+          ? undefined
+          : reasoningMode;
+      const resolvedCatalogueLanguage = catalogueLanguage === undefined
+        ? previous?.aiCatalogueLanguage
+        : catalogueLanguage === null || catalogueLanguage === AI_CATALOGUE_LANGUAGE_DEFAULT
+          ? undefined
+          : catalogueLanguage;
       const next = {
         aiProvider,
         ...(model ? { aiModel: model } : {}),
         ...(url ? { aiEndpoint: url } : {}),
         ...(resolvedBatchSize !== undefined ? { aiBatchSize: resolvedBatchSize } : {}),
         ...(resolvedRetryMinutes !== undefined ? { aiRetryIntervalMinutes: resolvedRetryMinutes } : {}),
+        ...(resolvedReasoningMode !== undefined ? { aiReasoningMode: resolvedReasoningMode } : {}),
+        ...(resolvedCatalogueLanguage !== undefined ? { aiCatalogueLanguage: resolvedCatalogueLanguage } : {}),
       };
       const sameScope = previous && url === previous.aiEndpoint ? previous : undefined;
       let encryptedAiApiKey = sameScope?.encryptedAiApiKey;

@@ -16,6 +16,18 @@ export function normalizeComparable(name: string): string {
     .replace(/\s+/g, ' ');
 }
 
+const MATCH_SIZE_RE = /(?<![\p{L}\d])\d+(?:[.,]\d+)?\s*(?:kg|dl|cl|ml|ks|g|l|pcs|pc|gr)(?![\p{L}\d])/giu;
+
+export function stripSizeTokens(name: string): string {
+  return name.replace(MATCH_SIZE_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function normalizeMatchKey(name: string): string {
+  return normalizeComparable(name)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
 @Injectable()
 export class ItemMappingsService {
   constructor(

@@ -5,11 +5,15 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { api, ApiError } from '@/api/client'
 import {
+  AI_CATALOGUE_LANGUAGES,
   AI_PROVIDERS,
+  AI_REASONING_MODES,
+  type AiCatalogueLanguage,
   type AiConnectionTestResult,
   type AiInboxCheckResult,
   type AiModelTestResult,
   type AiProvider,
+  type AiReasoningMode,
   type AiSettings,
 } from '@/api/types'
 import AiCheckStatusPanel from '@/components/AiCheckStatusPanel.vue'
@@ -18,6 +22,8 @@ import { errorText } from '@/utils/errors'
 
 const DEFAULT_BATCH_SIZE = 100
 const DEFAULT_RETRY_INTERVAL_MINUTES = 60
+const DEFAULT_REASONING_MODE: AiReasoningMode = 'BALANCED'
+const DEFAULT_CATALOGUE_LANGUAGE: AiCatalogueLanguage = 'SK'
 
 const { t } = useI18n()
 const aiSocket = useAiCheckSocket()
@@ -27,6 +33,8 @@ const model = ref('')
 const endpoint = ref('')
 const batchSize = ref(String(DEFAULT_BATCH_SIZE))
 const retryInterval = ref(String(DEFAULT_RETRY_INTERVAL_MINUTES))
+const reasoningMode = ref<AiReasoningMode>(DEFAULT_REASONING_MODE)
+const catalogueLanguage = ref<AiCatalogueLanguage>(DEFAULT_CATALOGUE_LANGUAGE)
 const apiKey = ref('')
 const removeKey = ref(false)
 const busy = ref(false)
@@ -51,6 +59,12 @@ const showLiveStatus = computed(() =>
 
 const options = computed(() =>
   AI_PROVIDERS.map((value) => ({ value, title: t(`settings.aiSettings.providers.${value}`) })),
+)
+const reasoningOptions = computed(() =>
+  AI_REASONING_MODES.map((value) => ({ value, title: t(`settings.aiSettings.reasoningModes.${value}`) })),
+)
+const catalogueLanguageOptions = computed(() =>
+  AI_CATALOGUE_LANGUAGES.map((value) => ({ value, title: t(`settings.aiSettings.catalogueLanguages.${value}`) })),
 )
 const keys = {
   OPENAI: 'OPENAI_API_KEY',
@@ -154,6 +168,8 @@ function selectProvider(value: AiProvider) {
   endpoint.value = sameProvider ? settings.value?.aiEndpoint ?? '' : ''
   batchSize.value = String(sameProvider ? settings.value?.aiBatchSize ?? DEFAULT_BATCH_SIZE : DEFAULT_BATCH_SIZE)
   retryInterval.value = String(sameProvider ? settings.value?.aiRetryIntervalMinutes ?? DEFAULT_RETRY_INTERVAL_MINUTES : DEFAULT_RETRY_INTERVAL_MINUTES)
+  reasoningMode.value = sameProvider ? settings.value?.aiReasoningMode ?? DEFAULT_REASONING_MODE : DEFAULT_REASONING_MODE
+  catalogueLanguage.value = sameProvider ? settings.value?.aiCatalogueLanguage ?? DEFAULT_CATALOGUE_LANGUAGE : DEFAULT_CATALOGUE_LANGUAGE
   apiKey.value = ''
   removeKey.value = false
   clearFeedback()
@@ -197,6 +213,12 @@ async function save() {
         ? {
           aiBatchSize: parsedBatchSize.value,
           aiRetryIntervalMinutes: parsedRetryInterval.value,
+          ...(reasoningMode.value !== DEFAULT_REASONING_MODE || settings.value.aiReasoningMode !== undefined
+            ? { aiReasoningMode: reasoningMode.value }
+            : {}),
+          ...(catalogueLanguage.value !== DEFAULT_CATALOGUE_LANGUAGE || settings.value.aiCatalogueLanguage !== undefined
+            ? { aiCatalogueLanguage: catalogueLanguage.value }
+            : {}),
         }
         : {}),
       ...(removeKey.value ? { aiApiKey: null } : key ? { aiApiKey: key } : {}),
@@ -326,6 +348,22 @@ onMounted(load)
               :disabled="busy || testing || checkingInbox"
               inputmode="numeric"
               @input="clearFeedback"
+            />
+            <UiSelect
+              v-model="reasoningMode"
+              :label="t('settings.aiSettings.reasoningMode')"
+              :hint="t('settings.aiSettings.reasoningModeHint')"
+              :disabled="busy || testing || checkingInbox"
+              :items="reasoningOptions"
+              @update:model-value="clearFeedback"
+            />
+            <UiSelect
+              v-model="catalogueLanguage"
+              :label="t('settings.aiSettings.catalogueLanguage')"
+              :hint="t('settings.aiSettings.catalogueLanguageHint')"
+              :disabled="busy || testing || checkingInbox"
+              :items="catalogueLanguageOptions"
+              @update:model-value="clearFeedback"
             />
           </div>
           <UiInput
