@@ -534,12 +534,18 @@ describe('MVP quality gates', () => {
     const toBulkResolve = await prisma.inboxItem.create({
       data: { type: 'POSSIBLE_DUPLICATE', entityType: 'RECEIPT', entityId: receipt.id },
     });
+    const toBulkDismiss = await prisma.inboxItem.create({
+      data: { type: 'PRICE_WARNING', entityType: 'RECEIPT', entityId: randomUUID() },
+    });
     await auditWrite('POST /inbox/:id/resolve', 'inbox_item.resolve', {
       id: toAcknowledge.id, data: {}, status: 200,
     });
     await auditWrite('POST /inbox/:id/dismiss', 'inbox_item.dismiss', { id: toDismiss.id, status: 200 });
     await auditWrite('POST /inbox/bulk-resolve', 'inbox_item.resolve', {
       data: { ids: [toBulkResolve.id] }, auditId: toBulkResolve.id,
+    });
+    await auditWrite('POST /inbox/bulk-dismiss', 'inbox_item.dismiss', {
+      data: { ids: [toBulkDismiss.id] }, auditId: toBulkDismiss.id,
     });
 
     const txRule = await auditWrite('POST /transaction-rules', 'transaction_rule.create', {

@@ -50,9 +50,18 @@ const pageSize = 20
 let lastRequest = 0
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 
+const PRODUCT_TYPES: InboxType[] = ['AI_SUGGESTION', 'UNKNOWN_PRODUCT']
+const ALERT_TYPES: InboxType[] = INBOX_TYPES.filter((type) => !PRODUCT_TYPES.includes(type))
+
 const items = computed(() => data.value?.items ?? [])
 const counts = computed(() => data.value?.counts ?? {})
 const total = computed(() => Object.values(counts.value).reduce((sum, count) => sum + count, 0))
+const productTotal = computed(() => (counts.value.AI_SUGGESTION ?? 0) + (counts.value.UNKNOWN_PRODUCT ?? 0))
+const aiSuggestionCount = computed(() => counts.value.AI_SUGGESTION ?? 0)
+const alertsTotal = computed(() => ALERT_TYPES.reduce((sum, type) => sum + (counts.value[type] ?? 0), 0))
+const isAlertInboxMode = computed(() => !filter.value && !batchId.value && !focusedReceipt.value)
+const displayTotal = computed(() => (isAlertInboxMode.value ? alertsTotal.value : total.value))
+
 const showLiveStatus = computed(() =>
   Boolean(
     aiSocket.snapshot.value &&
@@ -67,10 +76,15 @@ const groups = computed(() =>
     return members.length ? [{ type, members }] : []
   }),
 )
-const typeOptions = computed(() => INBOX_TYPES.filter((type) => counts.value[type] || type === filter.value).map((type) => ({
-    value: type,
-    title: `${t(`inbox.types.${type}`)} (${counts.value[type] ?? 0})`,
-  })))
+const typeOptions = computed(() => {
+  const pool = batchId.value || focusedReceipt.value || focusedType.value ? INBOX_TYPES : ALERT_TYPES
+  return pool
+    .filter((type) => counts.value[type] || type === filter.value)
+    .map((type) => ({
+      value: type,
+      title: `${t(`inbox.types.${type}`)} (${counts.value[type] ?? 0})`,
+    }))
+})
 const isClassification = (item: InboxItem) => item.type === 'UNKNOWN_PRODUCT' || item.type === 'AI_SUGGESTION'
 const bulkItems = computed(() => items.value.filter((item) => !isClassification(item)))
 const allSelected = computed(
@@ -108,6 +122,7 @@ async function load(page = 1, silent = false): Promise<void> {
     status: 'OPEN',
   })
   if (filter.value) query.set('type', filter.value)
+  else if (isAlertInboxMode.value) query.set('bucket', 'ALERTS')
   if (batchId.value) query.set('receiptBatchId', batchId.value)
   if (focusedReceipt.value) query.set('receiptId', focusedReceipt.value)
   try {
@@ -353,7 +368,7 @@ onBeforeUnmount(() => {
     <header class="monet-toolbar inbox-heading">
       <div>
         <h1>{{ t('nav.inbox') }}</h1>
-        <p v-if="data" class="monet-muted monet-number">{{ t('inbox.openCount', total) }}</p>
+        <p v-if="data" class="monet-muted monet-number">{{ t('inbox.openCount', displayTotal) }}</p>
       </div>
       <div class="monet-actions">
         <template v-if="batchId">
@@ -365,6 +380,13 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </header>
+
+    <div v-if="productTotal > 0 && isAlertInboxMode" class="monet-panel monet-toolbar mapping-banner" role="status">
+      <span>{{ t('inbox.mappingBanner', { total: productTotal, suggested: aiSuggestionCount }) }}</span>
+      <RouterLink class="monet-button monet-button--primary" :to="{ name: 'mapping' }">
+        {{ t('inbox.mappingBannerCta') }}
+      </RouterLink>
+    </div>
 
     <p v-if="listError" class="monet-notice monet-notice--error" role="alert">{{ listError }}</p>
     <p v-if="actionError && !active && !confidenceDialog" class="monet-notice monet-notice--error" role="alert">{{ actionError }}</p>
@@ -390,20 +412,22 @@ onBeforeUnmount(() => {
       </template>
     </div>
 
-    <div v-if="total > 0" class="monet-panel monet-stack">
+    <div v-if="displayTotal > 0" class="monet-panel monet-stack">
       <div class="monet-actions inbox-tools">
         <UiSelect class="inbox-filter" :model-value="filter" :items="typeOptions" :label="t('inbox.filter')"
           :empty="t('inbox.allTypes')" :disabled="busy || loading" @update:model-value="filterBy" />
         <div class="monet-actions">
-          <button v-if="data?.aiReady && counts.UNKNOWN_PRODUCT" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi()">
-            {{ t('inbox.checkInboxWithAi') }}
-          </button>
-          <button v-if="data?.aiReady && counts.AI_SUGGESTION" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi(true)">
-            {{ t('inbox.refreshAiSuggestions') }}
-          </button>
-          <button v-if="counts.AI_SUGGESTION" type="button" class="monet-button" :disabled="busy || loading" @click="openConfidenceDialog">
-            {{ t('inbox.acceptByConfidence') }}
-          </button>
+          <template v-if="!isAlertInboxMode">
+            <button v-if="data?.aiReady && counts.UNKNOWN_PRODUCT" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi()">
+              {{ t('inbox.checkInboxWithAi') }}
+            </button>
+            <button v-if="data?.aiReady && counts.AI_SUGGESTION" type="button" class="monet-button" :disabled="busy || loading" @click="checkInboxWithAi(true)">
+              {{ t('inbox.refreshAiSuggestions') }}
+            </button>
+            <button v-if="counts.AI_SUGGESTION" type="button" class="monet-button" :disabled="busy || loading" @click="openConfidenceDialog">
+              {{ t('inbox.acceptByConfidence') }}
+            </button>
+          </template>
           <button type="button" class="monet-button monet-button--primary"
             :disabled="busy || loading || !selected.length || Boolean(missingDecisions.length)" @click="resolveBulk()">
             {{ t('inbox.resolveSelected', { count: selected.length }) }}
@@ -414,7 +438,7 @@ onBeforeUnmount(() => {
     </div>
 
     <p v-if="loading" class="monet-notice" role="status">{{ t('common.loading') }}</p>
-    <div v-else-if="data && !total && !listError" class="monet-panel inbox-empty">
+    <div v-else-if="data && !displayTotal && !listError" class="monet-panel inbox-empty">
       <Inbox :size="24" aria-hidden="true" />
       <p>{{ t('inbox.empty') }}</p>
     </div>

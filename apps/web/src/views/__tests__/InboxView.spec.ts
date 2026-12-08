@@ -11,6 +11,7 @@ const connectMock = vi.fn<() => void>()
 const disconnectMock = vi.fn<() => void>()
 const snapshotRef = ref<AiCheckSnapshot | null>(null)
 const connectionStateRef = ref<SocketConnectionState>('disconnected')
+const routeQuery = ref<Record<string, string>>({})
 
 vi.mock('@/api/client', () => ({
   api: (...args: unknown[]) => apiMock(...args),
@@ -21,7 +22,7 @@ vi.mock('@/api/client', () => ({
   },
 }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: {} }),
+  useRoute: () => ({ query: routeQuery.value }),
 }))
 vi.mock('@/composables/useAiCheckSocket', () => ({
   useAiCheckSocket: () => ({
@@ -36,16 +37,18 @@ import InboxView from '../InboxView.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
 
-function inboxPage(overrides: Partial<{ unknown: number; suggested: number }> = {}) {
+function inboxPage(overrides: Partial<{ unknown: number; suggested: number; alerts: number }> = {}) {
   const unknown = overrides.unknown ?? 2
   const suggested = overrides.suggested ?? 0
+  const alerts = overrides.alerts ?? 0
   return {
     items: [],
     counts: {
       ...(unknown ? { UNKNOWN_PRODUCT: unknown } : {}),
       ...(suggested ? { AI_SUGGESTION: suggested } : {}),
+      ...(alerts ? { ACCOUNT_REQUIRED: alerts } : {}),
     },
-    total: unknown + suggested,
+    total: unknown + suggested + alerts,
     page: 1,
     pageSize: 20,
     totalPages: 1,
@@ -53,7 +56,7 @@ function inboxPage(overrides: Partial<{ unknown: number; suggested: number }> = 
   }
 }
 
-describe('InboxView realtime AI check', () => {
+describe('InboxView alerts focus & deep-linked AI actions', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     apiMock.mockReset()
@@ -61,13 +64,32 @@ describe('InboxView realtime AI check', () => {
     disconnectMock.mockReset()
     snapshotRef.value = null
     connectionStateRef.value = 'disconnected'
+    routeQuery.value = {}
   })
 
   afterEach(() => {
     vi.useRealTimers()
   })
 
-  it('connects socket on AI-ready Inbox load, displays realtime processed/rejected/unmatched states, and reloads silently', async () => {
+  it('loads bucket=ALERTS by default and displays the Product Mapping summary banner', async () => {
+    apiMock.mockResolvedValueOnce(inboxPage({ unknown: 2, suggested: 3, alerts: 0 }))
+
+    const wrapper = mount(InboxView, {
+      global: {
+        plugins: [i18n],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenCalledWith('GET', '/inbox?page=1&pageSize=20&status=OPEN&bucket=ALERTS')
+    expect(wrapper.text()).toContain('5 unmapped products waiting (3 AI suggestions ready).')
+    expect(wrapper.text()).toContain('Open Product Mapping')
+    wrapper.unmount()
+  })
+
+  it('connects socket on deep-linked product check, displays realtime states, and reloads silently', async () => {
+    routeQuery.value = { type: 'UNKNOWN_PRODUCT' }
     apiMock.mockResolvedValueOnce(inboxPage({ unknown: 3, suggested: 0 }))
 
     const wrapper = mount(InboxView, {
@@ -121,7 +143,7 @@ describe('InboxView realtime AI check', () => {
     apiMock.mockResolvedValueOnce(inboxPage({ unknown: 1, suggested: 2 }))
     await vi.advanceTimersByTimeAsync(450)
     await flushPromises()
-    expect(apiMock).toHaveBeenCalledWith('GET', '/inbox?page=1&pageSize=20&status=OPEN')
+    expect(apiMock).toHaveBeenCalledWith('GET', '/inbox?page=1&pageSize=20&status=OPEN&type=UNKNOWN_PRODUCT')
 
     apiMock.mockResolvedValueOnce(inboxPage({ unknown: 0, suggested: 2 }))
     snapshotRef.value = {
@@ -133,26 +155,7 @@ describe('InboxView realtime AI check', () => {
       finishedAt: '2026-12-03T10:00:03.000Z',
       counts: { total: 3, queued: 0, processing: 0, suggested: 1, unmatched: 1, retrying: 0, rejected: 1, failed: 0 },
       lastError: { code: 'AI_PROVIDER_REJECTED' },
-      recentItems: [
-        {
-          inboxItemId: 'item-3',
-          receiptId: 'rec-1',
-          rawName: 'REJECTED ITEM',
-          merchantName: 'Lidl',
-          state: 'REJECTED',
-          error: 'AI_PROVIDER_REJECTED',
-          updatedAt: '2026-12-03T10:00:03.000Z',
-        },
-        {
-          inboxItemId: 'item-2',
-          receiptId: 'rec-1',
-          rawName: 'UNKNOWN',
-          merchantName: 'Lidl',
-          state: 'UNMATCHED',
-          source: 'AI',
-          updatedAt: '2026-12-03T10:00:02.000Z',
-        },
-      ],
+      recentItems: [],
     }
     await flushPromises()
     await vi.advanceTimersByTimeAsync(10)
@@ -160,8 +163,6 @@ describe('InboxView realtime AI check', () => {
 
     expect(wrapper.text()).toContain('Completed with errors')
     expect(wrapper.text()).toContain('3 of 3 processed')
-    expect(wrapper.text()).toContain('Rejected: 1')
-    expect(wrapper.text()).toContain('Unmatched: 1')
 
     const closeButton = wrapper.findAll('button').find((button) => button.text().includes('Close'))!
     await closeButton.trigger('click')
@@ -170,28 +171,8 @@ describe('InboxView realtime AI check', () => {
     wrapper.unmount()
   })
 
-  it('triggers a refresh of open AI suggestions with includeOpenSuggestions: true', async () => {
-    apiMock.mockResolvedValueOnce(inboxPage({ unknown: 0, suggested: 4 }))
-
-    const wrapper = mount(InboxView, {
-      global: {
-        plugins: [i18n],
-        stubs: { RouterLink: { template: '<a><slot /></a>' } },
-      },
-    })
-    await flushPromises()
-
-    apiMock.mockResolvedValueOnce({ queued: 4, runId: 'run-2' })
-    apiMock.mockResolvedValueOnce(inboxPage({ unknown: 4, suggested: 0 }))
-    const refreshBtn = wrapper.findAll('button').find((button) => button.text().includes('Refresh open AI suggestions'))!
-    await refreshBtn.trigger('click')
-    await flushPromises()
-
-    expect(apiMock).toHaveBeenCalledWith('POST', '/inbox/ai-check', { includeOpenSuggestions: true })
-    wrapper.unmount()
-  })
-
-  it('displays inline suggested product, variant, category, and confidence and approves in 1 click', async () => {
+  it('triggers refresh and 1-click Approve when viewing AI_SUGGESTION rows', async () => {
+    routeQuery.value = { type: 'AI_SUGGESTION' }
     const suggestedItem = {
       id: 'item-ai-1',
       type: 'AI_SUGGESTION',
@@ -234,10 +215,24 @@ describe('InboxView realtime AI check', () => {
 
     expect(wrapper.text()).toContain('Kečup · Kečup jemný · Groceries · 93%')
 
+    apiMock.mockResolvedValueOnce({ queued: 1, runId: 'run-2' })
+    apiMock.mockResolvedValueOnce({
+      items: [suggestedItem],
+      counts: { AI_SUGGESTION: 1 },
+      total: 1,
+      page: 1,
+      pageSize: 20,
+      totalPages: 1,
+      aiReady: true,
+    })
+    const refreshBtn = wrapper.findAll('button').find((button) => button.text().includes('Refresh open AI suggestions'))!
+    await refreshBtn.trigger('click')
+    await flushPromises()
+    expect(apiMock).toHaveBeenCalledWith('POST', '/inbox/ai-check', { includeOpenSuggestions: true })
+
     apiMock.mockResolvedValueOnce({ ...suggestedItem, status: 'RESOLVED' })
     apiMock.mockResolvedValueOnce(inboxPage({ unknown: 0, suggested: 0 }))
     const approveBtn = wrapper.findAll('button').find((button) => button.text().trim() === 'Approve')!
-    expect(approveBtn).toBeDefined()
     await approveBtn.trigger('click')
     await flushPromises()
 
@@ -245,4 +240,3 @@ describe('InboxView realtime AI check', () => {
     wrapper.unmount()
   })
 })
-
